@@ -157,7 +157,7 @@ from video_analysis.gemx_engine.providers import choose_providers
 
 def test_soma_mapping_keeps_coordinates_confidence_and_whole_body() -> None:
     points = np.zeros((77, 3), dtype=np.float32)
-    points[5] = [320.0, 120.0, 0.92]
+    points[12] = [320.0, 120.0, 0.92]
     result = soma77_to_canonical(points, width=640, height=480, threshold=0.5)
     assert result.canonical["left_shoulder"].x == 320.0
     assert result.canonical["left_shoulder"].normalized_x == 0.5
