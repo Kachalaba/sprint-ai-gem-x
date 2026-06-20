@@ -6,7 +6,7 @@
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-22d3ee?style=flat-square" /></a>
   <img src="https://img.shields.io/badge/Frontend-Next.js_16_·_React_19-0ea5e9?style=flat-square" />
   <img src="https://img.shields.io/badge/Backend-FastAPI-10b981?style=flat-square" />
-  <img src="https://img.shields.io/badge/AI-YOLOv8_·_MediaPipe_·_Claude-8b5cf6?style=flat-square" />
+  <img src="https://img.shields.io/badge/Pose-NVIDIA_GEM--X_·_CoreML-8b5cf6?style=flat-square" />
   <img src="https://img.shields.io/badge/UI-EN_·_UA-64748b?style=flat-square" />
 </p>
 
@@ -27,7 +27,7 @@
 ## 📸 Як це виглядає
 
 Преміальний темний інтерфейс (Next.js 16 / React 19), що відкривається на
-**http://localhost:3000** після `docker compose up`:
+**http://localhost:3000** після нативного запуску на Apple Silicon:
 
 <table>
   <tr>
@@ -109,18 +109,28 @@
 
 ---
 
-## 🚀 Запуск за 1 хвилину
+## 🚀 Локальний запуск NVIDIA GEM-X на Mac
 
-Потрібен лише [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+Основний runtime працює **нативно** на Apple Silicon через
+`CoreMLExecutionProvider`. Docker не має доступу до CoreML і залишений лише як
+compatibility-режим для частин продукту без GEM-X.
 
 ```bash
-docker compose up --build       # → відкрий http://localhost:3000
+git submodule update --init --recursive
+make setup-gemx                 # venv + офіційні ONNX-моделі (~5 GB)
+make dev-gemx                   # → http://localhost:3000
 ```
 
-**🖥️ Ярлик на робочому столі (macOS)** — запуск подвійним кліком з іконкою:
+Перший setup довгий: він завантажує офіційні ваги NVIDIA. macOS також попросить
+дозвіл на камеру для Terminal/Codex. Лаунчер навмисно зупиняється, якщо CoreML
+недоступний — CPU fallback створив би помітне відставання live-скелета.
+
+Перевірка прискорювача й реальної затримки:
 
 ```bash
-bash scripts/install-macos-launcher.sh
+.venv/bin/python -c 'import onnxruntime as o; print(o.get_available_providers())'
+# список має містити CoreMLExecutionProvider
+make benchmark-gemx             # JSON → benchmarks/results/
 ```
 
 <details>
@@ -139,10 +149,11 @@ python3 -m streamlit run app.py        # → http://localhost:8501
 ## 🧠 Як це працює «під капотом»
 
 ```
-1. Знаходимо людину на кожному кадрі  →  YOLOv8 + lock-on трекінг
-2. Будуємо скелет із 33 точок         →  MediaPipe + згладжування (EMA)
-3. Рахуємо біомеханіку                →  кути, ROM, симетрія, фази руху
-4. Пояснюємо людською мовою           →  звіт, графіки, поради AI-тренера
+1. Беремо тільки найновіший кадр       →  bounded queue без накопичення lag
+2. Будуємо whole-body скелет           →  NVIDIA GEM-X, 77 точок, CoreML
+3. Згладжуємо й прогнозуємо overlay    →  60 FPS без штучної затримки
+4. Окремо оновлюємо temporal 3D        →  важкий контур не блокує live 2D
+5. Рахуємо біомеханіку                 →  кути, ROM, симетрія, фази руху
 ```
 
 Основний продукт — **Next.js + FastAPI**. Класичний **Streamlit** залишається
@@ -153,7 +164,7 @@ python3 -m streamlit run app.py        # → http://localhost:8501
 
 ## 🛠️ Стек і розробка
 
-`Python` · `YOLOv8` · `MediaPipe` · `OpenCV` · `FastAPI` · `Server-Sent Events` ·
+`Python` · `NVIDIA GEM-X` · `ONNX Runtime/CoreML` · `OpenCV` · `FastAPI` · `WebSocket` ·
 `Next.js 16` · `React 19` · `TailwindCSS` · `SQLite/SQLAlchemy` · `Claude API` ·
 `Docker` · `GitHub Actions`.
 

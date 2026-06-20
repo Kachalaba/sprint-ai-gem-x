@@ -1,3 +1,7 @@
+# Compatibility-only stack. NVIDIA GEM-X/CoreML must be launched natively on
+# macOS with `make dev-gemx`; containers cannot access Apple's CoreML provider.
+x-sprint-ai-runtime: "compatibility-only-no-coreml"
+
 services:
   backend:
     build:
