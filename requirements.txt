@@ -11,11 +11,13 @@ aiogram==3.4.1
 opencv-python==4.8.1.78
 opencv-contrib-python==4.8.1.78
 ultralytics==8.0.235           # YOLOv8 detection
-mediapipe==0.10.9              # Pose estimation (33 keypoints)
+onnxruntime>=1.20,<2            # GEM-X inference via CoreML on Apple Silicon
+huggingface-hub>=0.30,<1       # Official NVIDIA GEM-X model assets
+websockets>=15,<16             # Low-latency live pose transport
 
 # === ML / DEEP LEARNING ===
-torch==2.1.2
-torchvision==0.16.2
+torch>=2.10,<3
+torchvision>=0.25,<1
 
 # === DATA PROCESSING ===
 numpy==1.26.4

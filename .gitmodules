@@ -1,0 +1,3 @@
+[submodule "vendor/GEM-X"]
+	path = vendor/GEM-X
+	url = https://github.com/NVlabs/GEM-X.git
