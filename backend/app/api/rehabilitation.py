@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -12,7 +13,7 @@ from typing import Any, Optional
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -122,6 +123,70 @@ async def analyze_live_frame(
         )
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.websocket("/rehabilitation/live/{session_id}/stream")
+async def stream_live_frames(websocket: WebSocket, session_id: str) -> None:
+    """Process newest camera frames over one persistent low-latency channel."""
+
+    await websocket.accept()
+    session = live_registry.get(session_id)
+    if session is None:
+        await websocket.send_json({"type": "error", "code": "session_not_found"})
+        await websocket.close(code=4404)
+        return
+
+    calibrate_next = False
+    try:
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
+            raw = message.get("bytes")
+            text = message.get("text")
+            if text is not None:
+                try:
+                    control = json.loads(text)
+                except json.JSONDecodeError:
+                    await websocket.send_json(
+                        {"type": "error", "code": "invalid_control", "message": "Control must be JSON"}
+                    )
+                    continue
+                control_type = control.get("type")
+                if control_type == "calibrate":
+                    calibrate_next = True
+                    continue
+                if control_type == "close":
+                    await websocket.send_json({"type": "closed"})
+                    break
+                await websocket.send_json(
+                    {"type": "error", "code": "unknown_control", "message": str(control_type)}
+                )
+                continue
+
+            if raw is None:
+                await websocket.send_json({"type": "error", "code": "frame_required"})
+                continue
+            if len(raw) > MAX_LIVE_FRAME_BYTES:
+                await websocket.send_json({"type": "error", "code": "frame_too_large"})
+                continue
+            frame = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                await websocket.send_json({"type": "error", "code": "frame_decode_failed"})
+                continue
+            try:
+                update = await asyncio.to_thread(session.process_frame, frame, calibrate_next)
+            except (ValueError, TypeError, AttributeError) as exc:
+                await websocket.send_json(
+                    {"type": "error", "code": "frame_processing_failed", "message": str(exc)}
+                )
+                continue
+            calibrate_next = False
+            await websocket.send_json(update)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        live_registry.delete(session_id)
 
 
 @router.get("/rehabilitation/live/{session_id}")

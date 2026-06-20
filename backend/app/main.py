@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import analysis, athletes, clinical, health, rehabilitation, tools
+from app.api import analysis, athletes, clinical, engine, health, rehabilitation, tools
 from app.core.config import settings
 
 app = FastAPI(
@@ -19,6 +19,7 @@ app.add_middleware(
 )
 
 app.include_router(health.router, prefix="/api")
+app.include_router(engine.router, prefix="/api/engine")
 app.include_router(athletes.router, prefix="/api/athletes")
 app.include_router(clinical.router, prefix="/api/clinical")
 app.include_router(analysis.router, prefix="/api/analysis")
