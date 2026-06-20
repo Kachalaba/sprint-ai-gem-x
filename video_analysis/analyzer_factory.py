@@ -20,6 +20,15 @@ logger = logging.getLogger(__name__)
 
 
 @st.cache_resource
+def get_gemx_pose_backend():
+    """Return the process-wide NVIDIA GEM-X/CoreML pose backend."""
+    from video_analysis.gemx_engine import GemXPoseBackend
+
+    logger.info("Creating GEM-X pose backend")
+    return GemXPoseBackend()
+
+
+@st.cache_resource
 def get_stroke_analyzer(fps: float = 30.0):
     """Return a cached StrokeAnalyzer instance."""
     from video_analysis.stroke_analyzer import StrokeAnalyzer  # lazy import
