@@ -26,6 +26,8 @@ MIN_POSE_COVERAGE = 35.0
 BBOX_PADDING_PCT = 18
 EMA_ALPHA = 0.65
 YOLO_CONFIDENCE = 0.25
+
+
 @dataclass
 class ProgressEvent:
     pct: int

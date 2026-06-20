@@ -45,6 +45,7 @@ SKELETON = [
     ("right_knee", "right_ankle", "knee"),
 ]
 
+
 class BiomechanicsVisualizer:
     """Draw skeleton, angles, trajectories on frames."""
 

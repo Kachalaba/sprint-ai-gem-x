@@ -62,9 +62,7 @@ def test_live_websocket_streams_binary_frames_and_control_messages(monkeypatch) 
     app = FastAPI()
     app.include_router(rehabilitation.router, prefix="/api/analysis")
 
-    with TestClient(app).websocket_connect(
-        "/api/analysis/rehabilitation/live/session-123/stream"
-    ) as socket:
+    with TestClient(app).websocket_connect("/api/analysis/rehabilitation/live/session-123/stream") as socket:
         socket.send_bytes(_jpeg())
         first = socket.receive_json()
         socket.send_text(json.dumps({"type": "calibrate"}))

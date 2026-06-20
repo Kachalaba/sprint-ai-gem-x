@@ -10,9 +10,7 @@ def choose_providers(available: Iterable[str]) -> list[str]:
 
     provider_set = set(available)
     selected = [
-        provider
-        for provider in ("CoreMLExecutionProvider", "CPUExecutionProvider")
-        if provider in provider_set
+        provider for provider in ("CoreMLExecutionProvider", "CPUExecutionProvider") if provider in provider_set
     ]
     if not selected:
         raise RuntimeError("No supported ONNX Runtime provider")

@@ -18,10 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend  # noqa: E402
-from video_analysis.gemx_engine.live import (  # noqa: E402
-    GemXLiveEngine,
-    GemXTemporalWindowProcessor,
-)
+from video_analysis.gemx_engine.live import GemXLiveEngine, GemXTemporalWindowProcessor  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:

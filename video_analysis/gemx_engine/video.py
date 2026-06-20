@@ -28,11 +28,7 @@ def analyze_uploaded_video(
     active_backend = backend or get_gemx_pose_backend()
     analysis = active_backend.process_video(Path(video_path), Path(output_dir))
     frames = tuple(
-        {
-            name: (landmark.x, landmark.y)
-            for name, landmark in frame.canonical.items()
-        }
-        for frame in analysis.frames
+        {name: (landmark.x, landmark.y) for name, landmark in frame.canonical.items()} for frame in analysis.frames
     )
     provider = analysis.frames[0].provider if analysis.frames else active_backend.health().provider
     return UploadedGemXResult(

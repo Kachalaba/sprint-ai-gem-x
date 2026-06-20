@@ -20,9 +20,7 @@ class GemXRuntime(Protocol):
     models_ready: bool
     model_version: str
 
-    def infer_frame(
-        self, frame: np.ndarray, track_id: Optional[int] = None
-    ) -> tuple[np.ndarray, int]: ...
+    def infer_frame(self, frame: np.ndarray, track_id: Optional[int] = None) -> tuple[np.ndarray, int]: ...
 
     def infer_video(self, video_path: Path, output_dir: Path) -> VendorVideoResult: ...
 
@@ -57,9 +55,7 @@ class GemXPoseBackend:
                     self._runtime = self._runtime_factory()
         return self._runtime
 
-    def process_frame(
-        self, frame: np.ndarray, track_id: Optional[int] = None
-    ) -> GemXFramePose:
+    def process_frame(self, frame: np.ndarray, track_id: Optional[int] = None) -> GemXFramePose:
         if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3:
             raise ValueError("GEM-X expects a BGR frame shaped (height, width, 3)")
         started = time.perf_counter()
@@ -107,9 +103,7 @@ class GemXPoseBackend:
                     frame_count=len(frames),
                     output_dir=str(result.output_dir),
                     pose_path=str(result.pose_path) if result.pose_path else None,
-                    in_camera_video=(
-                        str(result.in_camera_video) if result.in_camera_video else None
-                    ),
+                    in_camera_video=(str(result.in_camera_video) if result.in_camera_video else None),
                     global_video=str(result.global_video) if result.global_video else None,
                 ),
             )

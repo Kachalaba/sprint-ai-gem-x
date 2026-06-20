@@ -183,11 +183,7 @@ class GemXLiveEngine:
             latencies = list(self._latencies)
             p50 = statistics.median(latencies) if latencies else 0.0
             p95 = _percentile(latencies, 0.95) if latencies else 0.0
-            age = (
-                (time.monotonic() - self._motion_timestamp) * 1000.0
-                if self._motion_timestamp is not None
-                else None
-            )
+            age = (time.monotonic() - self._motion_timestamp) * 1000.0 if self._motion_timestamp is not None else None
             stats = GemXLiveStats(
                 received_frames=self._received,
                 processed_frames=self._processed,

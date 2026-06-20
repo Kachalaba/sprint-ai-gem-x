@@ -44,9 +44,7 @@ class OfficialGemXRuntime:
         project_root = Path(__file__).resolve().parents[2]
         self.gemx_root = (gemx_root or project_root / "vendor" / "GEM-X").resolve()
         if not (self.gemx_root / "gem").is_dir():
-            raise RuntimeError(
-                "GEM-X submodule is missing; run git submodule update --init --recursive"
-            )
+            raise RuntimeError("GEM-X submodule is missing; run git submodule update --init --recursive")
 
         root_text = str(self.gemx_root)
         if root_text not in sys.path:
@@ -59,9 +57,7 @@ class OfficialGemXRuntime:
             onnx_path=str(vitpose_path), trt_path=str(trt_path)
         )
         if self._vitpose_backend == "pytorch":
-            raise RuntimeError(
-                "GEM-X VitPose ONNX assets are unavailable; run scripts/setup-gemx-macos.sh"
-            )
+            raise RuntimeError("GEM-X VitPose ONNX assets are unavailable; run scripts/setup-gemx-macos.sh")
 
         from gem.utils.yolox_detector import YOLOXDetector
 
@@ -90,9 +86,7 @@ class OfficialGemXRuntime:
         except (OSError, subprocess.SubprocessError):
             return "unknown"
 
-    def infer_frame(
-        self, frame: np.ndarray, track_id: Optional[int] = None
-    ) -> tuple[np.ndarray, int]:
+    def infer_frame(self, frame: np.ndarray, track_id: Optional[int] = None) -> tuple[np.ndarray, int]:
         """Run the official detector and 77-point VitPose model on one BGR frame."""
 
         import torch
@@ -141,9 +135,7 @@ class OfficialGemXRuntime:
             "--no-imgfeat",
         ]
         env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
-            filter(None, [str(self.gemx_root), env.get("PYTHONPATH", "")])
-        )
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(self.gemx_root), env.get("PYTHONPATH", "")]))
         subprocess.run(command, cwd=self.gemx_root, env=env, check=True)
 
         result_dir = output_dir / video_path.stem

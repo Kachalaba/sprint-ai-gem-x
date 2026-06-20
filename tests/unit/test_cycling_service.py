@@ -1,5 +1,6 @@
 import threading
 import time
+
 import numpy as np
 
 from backend.app.services import cycling

@@ -15,10 +15,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
-from video_analysis.constants import (
-    EMA_ALPHA,
-    SMOOTHING_WINDOW_SIZE,
-)
+from video_analysis.constants import EMA_ALPHA, SMOOTHING_WINDOW_SIZE
 
 logger = logging.getLogger(__name__)
 

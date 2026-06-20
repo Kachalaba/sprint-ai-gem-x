@@ -159,9 +159,7 @@ async def stream_live_frames(websocket: WebSocket, session_id: str) -> None:
                 if control_type == "close":
                     await websocket.send_json({"type": "closed"})
                     break
-                await websocket.send_json(
-                    {"type": "error", "code": "unknown_control", "message": str(control_type)}
-                )
+                await websocket.send_json({"type": "error", "code": "unknown_control", "message": str(control_type)})
                 continue
 
             if raw is None:
@@ -177,9 +175,7 @@ async def stream_live_frames(websocket: WebSocket, session_id: str) -> None:
             try:
                 update = await asyncio.to_thread(session.process_frame, frame, calibrate_next)
             except (ValueError, TypeError, AttributeError) as exc:
-                await websocket.send_json(
-                    {"type": "error", "code": "frame_processing_failed", "message": str(exc)}
-                )
+                await websocket.send_json({"type": "error", "code": "frame_processing_failed", "message": str(exc)})
                 continue
             calibrate_next = False
             await websocket.send_json(update)

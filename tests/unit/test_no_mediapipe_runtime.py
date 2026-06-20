@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 
-
 RUNTIME_ROOTS = (Path("backend"), Path("video_analysis"), Path("pages"))
 FORBIDDEN_SOURCE = (
     "import mediapipe",

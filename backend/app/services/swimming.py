@@ -24,10 +24,7 @@ from video_analysis.constants import (  # noqa: E402
 )
 from video_analysis.frame_extractor import extract_frames_from_video  # noqa: E402
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend  # noqa: E402
-from video_analysis.gemx_engine.video import (  # noqa: E402
-    UploadedGemXResult,
-    analyze_uploaded_video,
-)
+from video_analysis.gemx_engine.video import UploadedGemXResult, analyze_uploaded_video  # noqa: E402
 from video_analysis.swimmer_detector import detect_swimmer_in_frames  # noqa: E402
 from video_analysis.swimming_cycle_selector import StrokeCycle, SwimmingCycleSelector  # noqa: E402
 from video_analysis.swimming_technique_analyzer import SwimmingTechniqueAnalyzer  # noqa: E402

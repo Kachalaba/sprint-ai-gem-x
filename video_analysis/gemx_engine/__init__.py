@@ -2,8 +2,8 @@
 
 from .backend import GemXPoseBackend, GemXVideoAnalysis
 from .factory import get_gemx_pose_backend
-from .live import GemXLiveEngine, GemXLiveSnapshot, GemXLiveStats, GemXTemporalWindowProcessor
 from .keypoints import SOMA77_CANONICAL_INDICES, soma77_to_canonical
+from .live import GemXLiveEngine, GemXLiveSnapshot, GemXLiveStats, GemXTemporalWindowProcessor
 from .types import GemX3DMotion, GemXFramePose, GemXHealth, GemXLandmark
 from .video import UploadedGemXResult, analyze_uploaded_video
 

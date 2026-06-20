@@ -6,6 +6,7 @@ import math
 import threading
 import time
 from pathlib import Path
+
 import numpy as np
 
 from backend.app.services.swimming import ObservationBatch, _pose_landmarks, analyze_swimming_video
