@@ -6,6 +6,7 @@ import { rehabCopy, type RehabLocale } from "@/lib/rehabCopy";
 type Props = {
   visible: boolean;
   posture: PostureUpdate | null;
+  landmarks?: Record<string, NormalizedPoint>;
   mirrored?: boolean;
   locale?: RehabLocale;
 };
@@ -41,12 +42,13 @@ function severityColor(severity?: string) {
 export function PostureOverlay({
   visible,
   posture,
+  landmarks = {},
   mirrored = true,
   locale = "uk",
 }: Props) {
   if (!visible) return null;
   const copy = rehabCopy[locale].live;
-  const points = posture?.points ?? {};
+  const points = { ...(posture?.points ?? {}), ...landmarks };
   const mapPoint = (point?: NormalizedPoint) =>
     point
       ? {

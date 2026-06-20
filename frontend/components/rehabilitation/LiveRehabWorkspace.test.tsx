@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   saveLiveRehabSession,
-  sendLiveRehabFrame,
+  type LiveRehabUpdate,
 } from "@/lib/rehabilitation";
+import { openGemXLiveStream } from "@/lib/gemxLive";
 
 import { LiveRehabWorkspace } from "./LiveRehabWorkspace";
 
 const getUserMedia = vi.fn();
+let nextStreamUpdate: LiveRehabUpdate | null = null;
 const report = {
   protocol: "shoulder_flexion" as const,
   total_correct_reps: 2,
@@ -31,9 +33,12 @@ vi.mock("@/lib/rehabilitation", async (importOriginal) => {
     }),
     deleteLiveRehabSession: vi.fn().mockResolvedValue(undefined),
     saveLiveRehabSession: vi.fn().mockResolvedValue({ sessionId: 91 }),
-    sendLiveRehabFrame: vi.fn(),
   };
 });
+
+vi.mock("@/lib/gemxLive", () => ({
+  openGemXLiveStream: vi.fn(),
+}));
 
 describe("LiveRehabWorkspace", () => {
   beforeEach(() => {
@@ -62,7 +67,20 @@ describe("LiveRehabWorkspace", () => {
       value: (callback: BlobCallback) =>
         callback(new Blob(["frame"], { type: "image/jpeg" })),
     });
-    vi.mocked(sendLiveRehabFrame).mockReset();
+    nextStreamUpdate = null;
+    vi.mocked(openGemXLiveStream).mockReset();
+    vi.mocked(openGemXLiveStream).mockImplementation(
+      (_sessionId, onUpdate, _onError, onOpen) => {
+        window.queueMicrotask(() => onOpen?.());
+        return {
+          sendFrame: () => {
+            if (nextStreamUpdate) onUpdate(nextStreamUpdate);
+          },
+          calibrate: vi.fn(),
+          close: vi.fn(),
+        };
+      },
+    );
     vi.mocked(saveLiveRehabSession).mockClear();
   });
 
@@ -116,7 +134,7 @@ describe("LiveRehabWorkspace", () => {
   it("emits completed analysis data with available camera confidence", async () => {
     const user = userEvent.setup();
     const onAnalysisChange = vi.fn();
-    vi.mocked(sendLiveRehabFrame).mockResolvedValue({
+    nextStreamUpdate = {
       session_id: "session-1",
       sequence: 1,
       pose_detected: true,
@@ -129,7 +147,7 @@ describe("LiveRehabWorkspace", () => {
         relative: true,
       },
       report,
-    });
+    };
     render(
       <LiveRehabWorkspace
         protocol="shoulder_flexion"
@@ -171,7 +189,7 @@ describe("LiveRehabWorkspace", () => {
       },
       report,
     };
-    vi.mocked(sendLiveRehabFrame).mockResolvedValue(update);
+    nextStreamUpdate = update;
 
     render(
       <LiveRehabWorkspace

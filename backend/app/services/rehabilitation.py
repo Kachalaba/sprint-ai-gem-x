@@ -42,6 +42,7 @@ def _live_performance(snapshot: Optional[Any]) -> Dict[str, Any]:
             "inference_fps": 0.0,
             "latency_p50_ms": 0.0,
             "latency_p95_ms": 0.0,
+            "provider": "unloaded",
         }
     stats = snapshot.stats
     return {
@@ -52,6 +53,7 @@ def _live_performance(snapshot: Optional[Any]) -> Dict[str, Any]:
         "inference_fps": round(stats.inference_fps, 2),
         "latency_p50_ms": round(stats.latency_p50_ms, 2),
         "latency_p95_ms": round(stats.latency_p95_ms, 2),
+        "provider": getattr(getattr(snapshot, "pose", None), "provider", "unknown"),
     }
 
 

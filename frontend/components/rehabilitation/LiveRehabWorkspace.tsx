@@ -9,21 +9,17 @@ import {
   Save,
   ScanLine,
 } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { createFrameScheduler, type FrameScheduler } from "@/lib/frameScheduler";
+import { openGemXLiveStream, type GemXLiveStream } from "@/lib/gemxLive";
+import { samplePose, type TimedLandmarks } from "@/lib/poseInterpolation";
 import { rehabCopy, type RehabLocale } from "@/lib/rehabCopy";
 import {
   createLiveRehabSession,
   deleteLiveRehabSession,
   saveLiveRehabSession,
-  sendLiveRehabFrame,
   type LiveRehabUpdate,
+  type NormalizedPoint,
   type RehabProtocol,
   type RehabSaveTarget,
 } from "@/lib/rehabilitation";
@@ -33,7 +29,7 @@ import { PostureOverlay } from "./PostureOverlay";
 import { useCameraSource } from "./useCameraSource";
 import type { RehabAnalysisSnapshot } from "./rehabHandoff";
 
-const ANALYSIS_INTERVAL_MS = 200;
+const ANALYSIS_INTERVAL_MS = 33;
 const CAPTURE_WIDTH = 640;
 const CAPTURE_HEIGHT = 360;
 
@@ -58,14 +54,19 @@ export function LiveRehabWorkspace({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef<string | null>(null);
   const timerRef = useRef<number | null>(null);
-  const schedulerRef = useRef<FrameScheduler<Blob> | null>(null);
-  const calibrateNextRef = useRef(false);
+  const animationRef = useRef<number | null>(null);
+  const streamRef = useRef<GemXLiveStream | null>(null);
+  const previousPoseRef = useRef<TimedLandmarks | null>(null);
+  const currentPoseRef = useRef<TimedLandmarks | null>(null);
   const [showPosture, setShowPosture] = useState(true);
   const [update, setUpdate] = useState<LiveRehabUpdate | null>(null);
   const [transportError, setTransportError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [sessionActive, setSessionActive] = useState(false);
   const [savedSessionId, setSavedSessionId] = useState<number | null>(null);
+  const [renderedLandmarks, setRenderedLandmarks] = useState<
+    Record<string, NormalizedPoint>
+  >({});
   const { status, error: cameraError, start: startCamera, stop: stopCamera } =
     useCameraSource(videoRef, {
       unavailable: copy.cameraUnavailable,
@@ -82,7 +83,7 @@ export function LiveRehabWorkspace({
     context.drawImage(video, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
     canvas.toBlob(
       (blob) => {
-        if (blob) schedulerRef.current?.enqueue(blob);
+        if (blob) streamRef.current?.sendFrame(blob);
       },
       "image/jpeg",
       0.72,
@@ -94,8 +95,8 @@ export function LiveRehabWorkspace({
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
-    schedulerRef.current?.dispose();
-    schedulerRef.current = null;
+    streamRef.current?.close();
+    streamRef.current = null;
     const sessionId = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionActive(false);
@@ -104,6 +105,9 @@ export function LiveRehabWorkspace({
     }
     stopCamera();
     setUpdate(null);
+    previousPoseRef.current = null;
+    currentPoseRef.current = null;
+    setRenderedLandmarks({});
     setSavedSessionId(null);
   }, [stopCamera]);
 
@@ -112,28 +116,55 @@ export function LiveRehabWorkspace({
     setSavedSessionId(null);
     try {
       await startCamera();
-      const session = await createLiveRehabSession(protocol, 5);
+      const session = await createLiveRehabSession(protocol, 15);
       sessionIdRef.current = session.sessionId;
-      setSessionActive(true);
-      schedulerRef.current = createFrameScheduler<Blob>(async (blob) => {
-        const sessionId = sessionIdRef.current;
-        if (!sessionId) return;
-        const calibrate = calibrateNextRef.current;
-        calibrateNextRef.current = false;
-        try {
-          setUpdate(await sendLiveRehabFrame(sessionId, blob, calibrate));
+      streamRef.current = openGemXLiveStream(
+        session.sessionId,
+        (nextUpdate) => {
+          const timed = {
+            at: performance.now(),
+            landmarks: nextUpdate.landmarks,
+          };
+          previousPoseRef.current = currentPoseRef.current;
+          currentPoseRef.current = timed;
+          setUpdate(nextUpdate);
           setTransportError(null);
-        } catch {
+        },
+        () => {
           setTransportError(copy.liveError);
-        }
-      });
-      timerRef.current = window.setInterval(capture, ANALYSIS_INTERVAL_MS);
+        },
+        () => {
+          setSessionActive(true);
+          capture();
+          timerRef.current = window.setInterval(capture, ANALYSIS_INTERVAL_MS);
+        },
+      );
     } catch {
       sessionIdRef.current = null;
       setSessionActive(false);
       stopCamera();
     }
   }, [capture, copy.liveError, protocol, startCamera, stopCamera]);
+
+  useEffect(() => {
+    const render = (now: number) => {
+      setRenderedLandmarks(
+        samplePose(
+          previousPoseRef.current,
+          currentPoseRef.current,
+          now,
+        ),
+      );
+      animationRef.current = window.requestAnimationFrame(render);
+    };
+    animationRef.current = window.requestAnimationFrame(render);
+    return () => {
+      if (animationRef.current !== null) {
+        window.cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onFullscreen = () =>
@@ -237,6 +268,7 @@ export function LiveRehabWorkspace({
       <PostureOverlay
         visible={showPosture}
         posture={update?.posture ?? null}
+        landmarks={renderedLandmarks}
         locale={locale}
       />
 
@@ -295,7 +327,7 @@ export function LiveRehabWorkspace({
           <button
             type="button"
             onClick={() => {
-              calibrateNextRef.current = true;
+              streamRef.current?.calibrate();
               capture();
             }}
             disabled={!isLive}
@@ -403,6 +435,30 @@ export function LiveRehabWorkspace({
           <p className="mt-2 text-[10px] text-slate-600">
             {copy.calibrationNote}
           </p>
+          <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-white/[0.07] pt-3 text-[10px]">
+            <span className="text-slate-500">{copy.engine}</span>
+            <span className="truncate text-right text-cyan-200">
+              {update?.performance?.provider ?? "GEM-X"}
+            </span>
+            <span className="text-slate-500">{copy.inferenceFps}</span>
+            <span className="text-right text-slate-200">
+              {update?.performance
+                ? update.performance.inference_fps.toFixed(1)
+                : "—"}
+            </span>
+            <span className="text-slate-500">{copy.latency}</span>
+            <span className="text-right text-slate-200">
+              {update?.performance
+                ? `${update.performance.latency_p95_ms.toFixed(0)} ms`
+                : "—"}
+            </span>
+            <span className="text-slate-500">{copy.motion3d}</span>
+            <span className="text-right text-slate-200">
+              {update?.motion_3d
+                ? `${copy.motionFresh} · ${Math.round(update.motion_3d_age_ms ?? 0)} ms`
+                : copy.motionWaiting}
+            </span>
+          </div>
         </div>
       </div>
 

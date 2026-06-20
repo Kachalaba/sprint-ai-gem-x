@@ -65,6 +65,19 @@ export type LiveRehabUpdate = {
   posture: PostureUpdate;
   camera_level: CameraLevelUpdate;
   report: RehabReport | null;
+  performance?: {
+    received_frames: number;
+    processed_frames: number;
+    dropped_frames: number;
+    queue_depth: number;
+    inference_fps: number;
+    latency_p50_ms: number;
+    latency_p95_ms: number;
+    provider: string;
+  };
+  motion_3d?: Record<string, unknown> | null;
+  motion_3d_age_ms?: number | null;
+  temporal_error?: string | null;
 };
 
 export type RehabAnalysisEvent =
