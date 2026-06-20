@@ -17,13 +17,13 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from video_analysis.base_analyzer import get_pose_detector, get_pose_processing_lock  # noqa: E402
 from video_analysis.constants import (  # noqa: E402
     SWIM_CONFIDENCE_HIGH,
     SWIM_CONFIDENCE_MEDIUM,
     SWIM_MIN_PARTIAL_CYCLE_COUNT,
 )
 from video_analysis.frame_extractor import extract_frames_from_video  # noqa: E402
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend  # noqa: E402
 from video_analysis.swimmer_detector import detect_swimmer_in_frames  # noqa: E402
 from video_analysis.swimming_cycle_selector import StrokeCycle, SwimmingCycleSelector  # noqa: E402
 from video_analysis.swimming_technique_analyzer import SwimmingTechniqueAnalyzer  # noqa: E402
@@ -32,25 +32,6 @@ from video_analysis.waterline_analyzer import WaterlineAnalyzer, WaterlineEstima
 from .video_encoding import finalize_browser_video, open_intermediate_writer
 
 logger = logging.getLogger(__name__)
-_POSE_PROCESSING_LOCK = get_pose_processing_lock()
-
-LANDMARK_NAMES = {
-    0: "nose",
-    7: "left_ear",
-    8: "right_ear",
-    11: "left_shoulder",
-    12: "right_shoulder",
-    13: "left_elbow",
-    14: "right_elbow",
-    15: "left_wrist",
-    16: "right_wrist",
-    23: "left_hip",
-    24: "right_hip",
-    25: "left_knee",
-    26: "right_knee",
-    27: "left_ankle",
-    28: "right_ankle",
-}
 
 SKELETON_CONNECTIONS = (
     ("left_shoulder", "left_elbow"),
@@ -285,7 +266,7 @@ def _collect_observations(video_path: Path, output_dir: Path, fps: Optional[floa
     )
     detections = list(detection_result["detections"])
     waterline_analyzer = WaterlineAnalyzer()
-    pose_detector = get_pose_detector(video_mode=True)
+    pose_detector = get_gemx_pose_backend()
 
     observations: List[Dict[str, Any]] = []
     frames: List[np.ndarray] = []
@@ -490,21 +471,18 @@ def _pose_landmarks(
         return {}
 
     enhanced = _enhance_water_zones(crop, waterline, cx1, cy1)
-    with _POSE_PROCESSING_LOCK:
-        result = pose_detector.process(cv2.cvtColor(enhanced, cv2.COLOR_BGR2RGB))
-    if not result.pose_landmarks:
+    pose = pose_detector.process_frame(enhanced)
+    if not pose.detected:
         return {}
 
-    crop_height, crop_width = crop.shape[:2]
     landmarks: Dict[str, Dict[str, Any]] = {}
-    for index, name in LANDMARK_NAMES.items():
-        landmark = result.pose_landmarks.landmark[index]
-        px = cx1 + landmark.x * crop_width
-        py = cy1 + landmark.y * crop_height
+    for name, landmark in pose.canonical.items():
+        px = cx1 + landmark.x
+        py = cy1 + landmark.y
         line_y = waterline.y_at(px)
         distance_ratio = abs(py - line_y) / max(frame_height, 1)
         proximity_penalty = 0.65 if distance_ratio < 0.04 else 1.0
-        visibility = max(0.0, min(1.0, float(landmark.visibility) * proximity_penalty))
+        visibility = max(0.0, min(1.0, landmark.confidence * proximity_penalty))
         if visibility < 0.25:
             continue
         if distance_ratio < 0.04:

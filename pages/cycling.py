@@ -14,25 +14,10 @@ from video_analysis.analyzer_factory import get_cycling_analyzer
 from video_analysis.athlete_database import save_analysis_to_db
 from video_analysis.cycling_analyzer import CyclingAnalysis, generate_cycling_chart
 from video_analysis.frame_extractor import extract_frames_from_video
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 from video_analysis.swimmer_detector import detect_swimmer_in_frames
 
 logger = logging.getLogger(__name__)
-
-
-@st.cache_resource
-def _load_mediapipe_pose_cycling():
-    """Load and cache MediaPipe Pose model for cycling (loaded once per session)."""
-    import mediapipe as mp
-
-    from video_analysis.constants import MIN_DETECTION_CONFIDENCE, MIN_TRACKING_CONFIDENCE
-
-    return mp.solutions.pose.Pose(
-        static_image_mode=False,
-        model_complexity=2,
-        min_detection_confidence=MIN_DETECTION_CONFIDENCE,
-        min_tracking_confidence=MIN_TRACKING_CONFIDENCE,
-        enable_segmentation=False,
-    )
 
 
 def render_cycling_tab():
@@ -192,24 +177,9 @@ def analyze_cycling(
             first_frame = cv2.imread(first_path)
             h, w = first_frame.shape[:2]
 
-            CYCLING_LANDMARK_MAP = {
-                0: "nose",
-                11: "left_shoulder",
-                12: "right_shoulder",
-                13: "left_elbow",
-                14: "right_elbow",
-                15: "left_wrist",
-                16: "right_wrist",
-                23: "left_hip",
-                24: "right_hip",
-                25: "left_knee",
-                26: "right_knee",
-                27: "left_ankle",
-                28: "right_ankle",
-            }
             MIN_LANDMARK_VISIBILITY = 0.5
 
-            pose = _load_mediapipe_pose_cycling()
+            pose = get_gemx_pose_backend()
 
             keypoints_list = []
             annotated_frames = []
@@ -393,15 +363,13 @@ def analyze_cycling(
                     if crop.size == 0:
                         continue
 
-                    results = pose.process(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
+                    results = pose.process_frame(crop, track_id=tid)
                     kps = {}
-                    if results.pose_landmarks:
+                    if results.detected:
                         frames_with_pose += 1
-                        ch, cw = crop.shape[:2]
-                        for idx, name in CYCLING_LANDMARK_MAP.items():
-                            lm = results.pose_landmarks.landmark[idx]
-                            if lm.visibility >= MIN_LANDMARK_VISIBILITY:
-                                kps[name] = (x1 + lm.x * cw, y1 + lm.y * ch)
+                        for name, landmark in results.canonical.items():
+                            if landmark.confidence >= MIN_LANDMARK_VISIBILITY:
+                                kps[name] = (x1 + landmark.x, y1 + landmark.y)
                             elif tid in prev_keypoints and name in prev_keypoints[tid]:
                                 kps[name] = prev_keypoints[tid][name]
                         kps = smooth_kps(kps, prev_keypoints.get(tid, {}))
@@ -428,15 +396,14 @@ def analyze_cycling(
                 if not target_kps and (
                     target_track_id is None or lost_frame_count.get(target_track_id, 0) <= max_lost_frames
                 ):
-                    results = pose.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-                    if results.pose_landmarks:
+                    results = pose.process_frame(frame, track_id=target_track_id or 0)
+                    if results.detected:
                         frames_with_pose += 1
                         tid = target_track_id if target_track_id is not None else 0
                         kps = {}
-                        for idx, name in CYCLING_LANDMARK_MAP.items():
-                            lm = results.pose_landmarks.landmark[idx]
-                            if lm.visibility >= MIN_LANDMARK_VISIBILITY:
-                                kps[name] = (lm.x * w, lm.y * h)
+                        for name, landmark in results.canonical.items():
+                            if landmark.confidence >= MIN_LANDMARK_VISIBILITY:
+                                kps[name] = (landmark.x, landmark.y)
                             elif tid in prev_keypoints and name in prev_keypoints[tid]:
                                 kps[name] = prev_keypoints[tid][name]
                         kps = smooth_kps(kps, prev_keypoints.get(tid, {}))

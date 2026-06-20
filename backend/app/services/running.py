@@ -10,7 +10,7 @@ proven on real footage:
   - MIN_LANDMARK_VISIBILITY 0.3
   - Per-frame target re-acquisition when track id churns
   - Displacement guard floored at 80px
-  - Pose detection / tracking confidence 0.2 / 0.4
+  - GEM-X confidence and spatial guards for stable body landmarks
   - Face landmarks excluded from spatial containment guard
 """
 
@@ -34,6 +34,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from video_analysis.frame_extractor import extract_frames_from_video  # noqa: E402
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend  # noqa: E402
 from video_analysis.running_analyzer import RunningAnalysis  # noqa: E402
 from video_analysis.running_analyzer import RunningAnalyzer
 from video_analysis.swimmer_detector import detect_swimmer_in_frames  # noqa: E402
@@ -52,42 +53,6 @@ EMA_ALPHA = 0.72
 BBOX_PADDING_PCT = 20
 MAX_LOST_FRAMES = 10
 YOLO_CONF = 0.25
-
-FULL_LANDMARK_MAP = {
-    0: "nose",
-    1: "left_eye_inner",
-    2: "left_eye",
-    3: "left_eye_outer",
-    4: "right_eye_inner",
-    5: "right_eye",
-    6: "right_eye_outer",
-    7: "left_ear",
-    8: "right_ear",
-    9: "mouth_left",
-    10: "mouth_right",
-    11: "left_shoulder",
-    12: "right_shoulder",
-    13: "left_elbow",
-    14: "right_elbow",
-    15: "left_wrist",
-    16: "right_wrist",
-    17: "left_pinky",
-    18: "right_pinky",
-    19: "left_index",
-    20: "right_index",
-    21: "left_thumb",
-    22: "right_thumb",
-    23: "left_hip",
-    24: "right_hip",
-    25: "left_knee",
-    26: "right_knee",
-    27: "left_ankle",
-    28: "right_ankle",
-    29: "left_heel",
-    30: "right_heel",
-    31: "left_toe",
-    32: "right_toe",
-}
 
 FACE_LANDMARKS = {
     "nose",
@@ -290,17 +255,7 @@ def analyze_running_video(
         return
     h, w = first_frame.shape[:2]
 
-    # Initialize MediaPipe pose with relaxed confidences
-    import mediapipe as _mp
-
-    pose_hq = _mp.solutions.pose.Pose(
-        static_image_mode=False,
-        model_complexity=2,
-        smooth_landmarks=True,
-        enable_segmentation=False,
-        min_detection_confidence=0.2,
-        min_tracking_confidence=0.4,
-    )
+    pose_backend = get_gemx_pose_backend()
 
     ema_state: dict[str, tuple[float, float]] = {}
     prev_keypoints: dict[int, dict[str, tuple[float, float]]] = {}
@@ -415,16 +370,17 @@ def analyze_running_video(
                     )
                     crop_h, crop_w = crop.shape[:2]
 
-                rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
-                mp_result = pose_hq.process(rgb)
+                pose = pose_backend.process_frame(
+                    crop,
+                    track_id=target_track_id if target_track_id is not None else 0,
+                )
 
-                if mp_result.pose_landmarks:
+                if pose.detected:
                     raw: dict[str, tuple[float, float]] = {}
-                    for idx, name in FULL_LANDMARK_MAP.items():
-                        lm = mp_result.pose_landmarks.landmark[idx]
-                        if lm.visibility >= MIN_LANDMARK_VISIBILITY:
-                            ax = cx1 + (lm.x * crop_w) / scale
-                            ay = cy1 + (lm.y * crop_h) / scale
+                    for name, landmark in pose.canonical.items():
+                        if landmark.confidence >= MIN_LANDMARK_VISIBILITY:
+                            ax = cx1 + landmark.x / scale
+                            ay = cy1 + landmark.y / scale
                             raw[name] = (ax, ay)
 
                     if raw:
@@ -486,8 +442,6 @@ def analyze_running_video(
         if i % 20 == 0:
             pct = 32 + int(33 * (i / max(1, n)))
             yield ProgressEvent(pct, f"Pose: frame {i + 1}/{n}")
-
-    pose_hq.close()
 
     yield ProgressEvent(68, "Computing running metrics")
     analyzer = RunningAnalyzer(fps=fps)

@@ -6,11 +6,10 @@ import math
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
-
 import numpy as np
 
 from backend.app.services.swimming import ObservationBatch, _pose_landmarks, analyze_swimming_video
+from video_analysis.gemx_engine.backend import GemXPoseBackend
 from video_analysis.waterline_analyzer import WaterlineEstimate
 
 
@@ -183,23 +182,31 @@ def test_pipeline_preserves_partial_quality_warnings(tmp_path):
     assert result["quality"]["warnings"] == ["Feet leave the frame"]
 
 
-def test_shared_pose_detector_calls_are_serialized():
-    class OverlapDetectingPose:
+def test_shared_gemx_backend_calls_are_serialized():
+    class OverlapDetectingRuntime:
+        provider = "CoreMLExecutionProvider"
+        models_ready = True
+        model_version = "test"
+
         def __init__(self):
             self.active = 0
             self.max_active = 0
             self.guard = threading.Lock()
 
-        def process(self, image):
+        def infer_frame(self, image, track_id=None):
             with self.guard:
                 self.active += 1
                 self.max_active = max(self.max_active, self.active)
             time.sleep(0.03)
             with self.guard:
                 self.active -= 1
-            return SimpleNamespace(pose_landmarks=None)
+            return np.zeros((77, 3), dtype=np.float32), -1
 
-    detector = OverlapDetectingPose()
+        def close(self):
+            pass
+
+    runtime = OverlapDetectingRuntime()
+    detector = GemXPoseBackend(runtime_factory=lambda: runtime)
     frame = np.zeros((80, 120, 3), dtype=np.uint8)
     waterline = WaterlineEstimate(slope=0.0, intercept=40.0, confidence=0.9, observed=True)
     barrier = threading.Barrier(3)
@@ -215,4 +222,4 @@ def test_shared_pose_detector_calls_are_serialized():
     for thread in threads:
         thread.join()
 
-    assert detector.max_active == 1
+    assert runtime.max_active == 1

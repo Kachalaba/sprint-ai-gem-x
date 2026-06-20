@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import math
-import threading
 from collections.abc import Mapping
 from typing import Dict, List, Optional, Tuple, Union
 
@@ -18,46 +17,10 @@ import numpy as np
 
 from video_analysis.constants import (
     EMA_ALPHA,
-    MEDIAPIPE_POSE_CONFIG,
-    MEDIAPIPE_POSE_VIDEO_CONFIG,
     SMOOTHING_WINDOW_SIZE,
 )
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Module-level MediaPipe Pose cache
-# Avoids re-loading heavy model weights on every analyzer instantiation.
-# ---------------------------------------------------------------------------
-_pose_cache: dict = {}
-_pose_processing_lock = threading.Lock()
-
-
-def get_pose_detector(video_mode: bool = False):
-    """Return a cached MediaPipe Pose instance.
-
-    Args:
-        video_mode: Use streaming (static_image_mode=False) vs single-image mode.
-    """
-    key = "video" if video_mode else "image"
-    if key not in _pose_cache:
-        try:
-            import mediapipe as mp  # lazy import — heavy dependency
-
-            config = MEDIAPIPE_POSE_VIDEO_CONFIG if video_mode else MEDIAPIPE_POSE_CONFIG
-            _pose_cache[key] = mp.solutions.pose.Pose(**config)
-            logger.info("MediaPipe Pose loaded (mode=%s)", key)
-        except Exception as exc:
-            logger.error("Failed to initialize MediaPipe Pose: %s", exc)
-            raise
-    return _pose_cache[key]
-
-
-def get_pose_processing_lock() -> threading.Lock:
-    """Return the shared lock protecting cached MediaPipe Pose inference."""
-
-    return _pose_processing_lock
-
 
 Point2D = Tuple[float, float]
 

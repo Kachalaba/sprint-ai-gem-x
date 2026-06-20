@@ -1,11 +1,10 @@
 import threading
 import time
-from types import SimpleNamespace
-
 import numpy as np
 
 from backend.app.services import cycling
 from backend.app.services.cycling import _extract_pose, _metric_ready, cycling_quality
+from video_analysis.gemx_engine.backend import GemXPoseBackend
 
 
 def test_metric_ready_requires_one_complete_leg_and_torso_anchor():
@@ -32,24 +31,32 @@ def test_cycling_quality_rejects_sparse_metric_ready_frames():
     assert accepted["status"] == "pass"
 
 
-def test_cached_pose_detector_calls_are_serialized(monkeypatch):
-    class OverlapDetectingPose:
+def test_cached_gemx_backend_calls_are_serialized(monkeypatch):
+    class OverlapDetectingRuntime:
+        provider = "CoreMLExecutionProvider"
+        models_ready = True
+        model_version = "test"
+
         def __init__(self):
             self.active = 0
             self.max_active = 0
             self.guard = threading.Lock()
 
-        def process(self, image):
+        def infer_frame(self, image, track_id=None):
             with self.guard:
                 self.active += 1
                 self.max_active = max(self.max_active, self.active)
             time.sleep(0.03)
             with self.guard:
                 self.active -= 1
-            return SimpleNamespace(pose_landmarks=None)
+            return np.zeros((77, 3), dtype=np.float32), -1
 
-    detector = OverlapDetectingPose()
-    monkeypatch.setattr(cycling, "get_pose_detector", lambda video_mode: detector)
+        def close(self):
+            pass
+
+    runtime = OverlapDetectingRuntime()
+    backend = GemXPoseBackend(runtime_factory=lambda: runtime)
+    monkeypatch.setattr(cycling, "get_gemx_pose_backend", lambda: backend)
     frame = np.zeros((80, 120, 3), dtype=np.uint8)
     barrier = threading.Barrier(3)
 
@@ -64,4 +71,4 @@ def test_cached_pose_detector_calls_are_serialized(monkeypatch):
     for thread in threads:
         thread.join()
 
-    assert detector.max_active == 1
+    assert runtime.max_active == 1

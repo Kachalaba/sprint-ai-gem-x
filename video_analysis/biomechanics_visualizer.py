@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import Dict, List
 
 import cv2
-import mediapipe as mp
 import numpy as np
 
-from video_analysis.base_analyzer import get_pose_detector
 from video_analysis.constants import MIN_DETECTION_CONFIDENCE
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 
 logger = logging.getLogger(__name__)
 
@@ -46,33 +45,17 @@ SKELETON = [
     ("right_knee", "right_ankle", "knee"),
 ]
 
-LANDMARKS = {
-    "nose": 0,
-    "left_eye": 2,
-    "right_eye": 5,
-    "left_shoulder": 11,
-    "right_shoulder": 12,
-    "left_elbow": 13,
-    "right_elbow": 14,
-    "left_wrist": 15,
-    "right_wrist": 16,
-    "left_hip": 23,
-    "right_hip": 24,
-    "left_knee": 25,
-    "right_knee": 26,
-    "left_ankle": 27,
-    "right_ankle": 28,
-}
-
-
 class BiomechanicsVisualizer:
     """Draw skeleton, angles, trajectories on frames."""
 
-    def __init__(self, trajectory_length: int = 20, min_conf: float = MIN_DETECTION_CONFIDENCE):
+    def __init__(
+        self,
+        trajectory_length: int = 20,
+        min_conf: float = MIN_DETECTION_CONFIDENCE,
+        pose_backend=None,
+    ):
         self.min_conf = min_conf
-        self.mp_pose = mp.solutions.pose
-        # Shared cached model — avoids reloading on every instantiation
-        self.pose = get_pose_detector(video_mode=True)
+        self.pose_backend = pose_backend or get_gemx_pose_backend()
         self.trajectories = {
             "left_wrist": deque(maxlen=trajectory_length),
             "right_wrist": deque(maxlen=trajectory_length),
@@ -102,22 +85,18 @@ class BiomechanicsVisualizer:
         else:
             crop = frame
 
-        # MediaPipe
-        results = self.pose.process(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
-
-        if not results.pose_landmarks:
+        pose = self.pose_backend.process_frame(crop)
+        if not pose.detected:
             return annotated, {"has_pose": False, "frame_index": idx}
 
-        # Extract keypoints
-        kps = {}
-        ch, cw = crop.shape[:2]
-        for name, i in LANDMARKS.items():
-            lm = results.pose_landmarks.landmark[i]
-            kps[name] = (
-                int(lm.x * cw) + offset[0],
-                int(lm.y * ch) + offset[1],
-                lm.visibility,
+        kps = {
+            name: (
+                int(landmark.x) + offset[0],
+                int(landmark.y) + offset[1],
+                landmark.confidence,
             )
+            for name, landmark in pose.canonical.items()
+        }
 
         # Update trajectories
         for name in self.trajectories:
@@ -142,7 +121,7 @@ class BiomechanicsVisualizer:
         return annotated, {
             "has_pose": True,
             "frame_index": idx,
-            "keypoints": {k: {"x": v[0], "y": v[1]} for k, v in kps.items()},
+            "keypoints": {k: {"x": v[0], "y": v[1], "vis": v[2]} for k, v in kps.items()},
             "angles": angles,
         }
 

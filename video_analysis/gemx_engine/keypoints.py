@@ -72,6 +72,13 @@ def soma77_to_canonical(
         if name is not None:
             canonical[name] = landmark
 
+    for source, alias in (
+        ("left_foot_index", "left_toe"),
+        ("right_foot_index", "right_toe"),
+    ):
+        if source in canonical:
+            canonical[alias] = canonical[source]
+
     return GemXFramePose(
         canonical=canonical,
         whole_body=whole_body,

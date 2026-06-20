@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
-import mediapipe as mp
 import numpy as np
 
 from video_analysis.constants import CLAHE_CLIP_LIMIT_POSE, CLAHE_TILE_GRID_SIZE, MIN_DETECTION_CONFIDENCE
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 
 logger = logging.getLogger(__name__)
 
@@ -79,26 +79,6 @@ class SwimmingMetrics:
 class SwimmingPoseAnalyzer:
     """Advanced pose analyzer for horizontal swimmers."""
 
-    LANDMARKS = {
-        "nose": 0,
-        "left_eye": 2,
-        "right_eye": 5,
-        "left_ear": 7,
-        "right_ear": 8,
-        "left_shoulder": 11,
-        "right_shoulder": 12,
-        "left_elbow": 13,
-        "right_elbow": 14,
-        "left_wrist": 15,
-        "right_wrist": 16,
-        "left_hip": 23,
-        "right_hip": 24,
-        "left_knee": 25,
-        "right_knee": 26,
-        "left_ankle": 27,
-        "right_ankle": 28,
-    }
-
     BODY_PARTS = {
         "head": ["nose", "left_eye", "right_eye", "left_ear", "right_ear"],
         "torso": ["left_shoulder", "right_shoulder", "left_hip", "right_hip"],
@@ -122,16 +102,12 @@ class SwimmingPoseAnalyzer:
         self,
         model_complexity: int = 2,
         min_confidence: float = MIN_DETECTION_CONFIDENCE,
+        pose_backend=None,
     ):
-        self.mp_pose = mp.solutions.pose
-        self.pose = self.mp_pose.Pose(
-            static_image_mode=True,
-            model_complexity=model_complexity,
-            enable_segmentation=True,
-            min_detection_confidence=min_confidence,
-            min_tracking_confidence=min_confidence,
-        )
-        logger.info("SwimmingPoseAnalyzer initialized")
+        del model_complexity
+        self.min_confidence = min_confidence
+        self.pose_backend = pose_backend or get_gemx_pose_backend()
+        logger.info("SwimmingPoseAnalyzer initialized with GEM-X")
 
     def analyze_frame(
         self,
@@ -206,12 +182,13 @@ class SwimmingPoseAnalyzer:
         for angle in angles:
             rotated = self._rotate(frame, angle) if angle != 0 else frame
             enhanced = self._enhance_underwater(rotated)
-            rgb = cv2.cvtColor(enhanced, cv2.COLOR_BGR2RGB)
+            pose = self.pose_backend.process_frame(enhanced)
 
-            results = self.pose.process(rgb)
-
-            if results.pose_landmarks:
-                kps = self._extract_keypoints(results.pose_landmarks, rotated.shape[:2])
+            if pose.detected:
+                kps = {
+                    name: Point2D(landmark.x, landmark.y, landmark.confidence)
+                    for name, landmark in pose.canonical.items()
+                }
                 avg_vis = np.mean([kp.visibility for kp in kps.values()])
 
                 if avg_vis > best_vis:
@@ -266,16 +243,6 @@ class SwimmingPoseAnalyzer:
         enhanced = cv2.cvtColor(cv2.merge([l_ch, a, b_ch]), cv2.COLOR_LAB2BGR)
 
         return enhanced
-
-    def _extract_keypoints(self, landmarks, shape: Tuple) -> Dict[str, Point2D]:
-        """Extract keypoints from MediaPipe."""
-        h, w = shape
-        kps = {}
-        for name, idx in self.LANDMARKS.items():
-            if idx < len(landmarks.landmark):
-                lm = landmarks.landmark[idx]
-                kps[name] = Point2D(lm.x * w, lm.y * h, lm.visibility)
-        return kps
 
     def _segment_body_parts(self, keypoints: Dict) -> Dict[str, BodyPart]:
         """Segment body into parts."""

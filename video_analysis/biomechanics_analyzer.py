@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import cv2
-import mediapipe as mp
 import numpy as np
 
-from video_analysis.base_analyzer import get_pose_detector
 from video_analysis.constants import BASE_DRAG_COEFFICIENT, CLAHE_CLIP_LIMIT, CLAHE_TILE_GRID_SIZE, WATER_DENSITY_KG_M3
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +20,9 @@ logger = logging.getLogger(__name__)
 class BiomechanicsAnalyzer:
     """Analyze swimming biomechanics and hydrodynamics using pose estimation."""
 
-    def __init__(self):
-        """Initialize MediaPipe Pose (shared cached instance) for keypoint detection."""
-        self.mp_pose = mp.solutions.pose
-        self.mp_drawing = mp.solutions.drawing_utils
-        self.mp_drawing_styles = mp.solutions.drawing_styles
-        # Use module-level cache — avoids reloading heavy model on every instantiation
-        self.pose = get_pose_detector(video_mode=False)
+    def __init__(self, pose_backend=None):
+        """Use the shared NVIDIA GEM-X/CoreML backend for keypoint detection."""
+        self.pose_backend = pose_backend or get_gemx_pose_backend()
         self.WATER_DENSITY = WATER_DENSITY_KG_M3
         self.BASE_DRAG_COEFFICIENT = BASE_DRAG_COEFFICIENT
 
@@ -38,7 +33,7 @@ class BiomechanicsAnalyzer:
             frame: Input frame in BGR
 
         Returns:
-            Preprocessed frame in RGB
+            Preprocessed frame in BGR
         """
         # Проверяем что frame не пустой
         if frame is None or frame.size == 0:
@@ -53,10 +48,8 @@ class BiomechanicsAnalyzer:
         l_enhanced = clahe.apply(l_ch)
         enhanced = cv2.merge([l_enhanced, a, b])
         enhanced_bgr = cv2.cvtColor(enhanced, cv2.COLOR_LAB2BGR)
-        enhanced_rgb = cv2.cvtColor(enhanced_bgr, cv2.COLOR_BGR2RGB)
-
         # Denoise (reduce underwater noise)
-        denoised = cv2.fastNlMeansDenoisingColored(enhanced_rgb, None, 10, 10, 7, 21)
+        denoised = cv2.fastNlMeansDenoisingColored(enhanced_bgr, None, 10, 10, 7, 21)
 
         # Sharpen
         kernel_sharpening = np.array([[-1, -1, -1], [-1, 9, -1], [-1, -1, -1]])
@@ -111,19 +104,24 @@ class BiomechanicsAnalyzer:
 
         # Preprocess for underwater if enabled
         if enhance_underwater:
-            rgb_frame = self._preprocess_underwater_frame(frame)
+            pose_frame = self._preprocess_underwater_frame(frame)
         else:
-            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            pose_frame = frame
 
-        # Process with MediaPipe
-        results = self.pose.process(rgb_frame)
-
-        if not results.pose_landmarks:
+        pose = self.pose_backend.process_frame(pose_frame)
+        if not pose.detected:
             logger.warning(f"No pose detected in {frame_path}")
             return self._empty_result()
 
-        # Extract keypoints
-        keypoints = self._extract_keypoints(results.pose_landmarks, frame.shape)
+        keypoints = {
+            name: {
+                "x": int(landmark.x),
+                "y": int(landmark.y),
+                "z": float(landmark.z or 0.0),
+                "visibility": landmark.confidence,
+            }
+            for name, landmark in pose.canonical.items()
+        }
 
         # Calculate body angles
         angles = self._calculate_angles(keypoints)
@@ -200,59 +198,6 @@ class BiomechanicsAnalyzer:
             "average_metrics": average_metrics,
             "recommendations": recommendations,
         }
-
-    def _extract_keypoints(self, landmarks, frame_shape) -> Dict:
-        """Extract normalized keypoints from MediaPipe landmarks."""
-        height, width = frame_shape[:2]
-
-        keypoints = {}
-        landmark_names = [
-            "nose",
-            "left_eye_inner",
-            "left_eye",
-            "left_eye_outer",
-            "right_eye_inner",
-            "right_eye",
-            "right_eye_outer",
-            "left_ear",
-            "right_ear",
-            "mouth_left",
-            "mouth_right",
-            "left_shoulder",
-            "right_shoulder",
-            "left_elbow",
-            "right_elbow",
-            "left_wrist",
-            "right_wrist",
-            "left_pinky",
-            "right_pinky",
-            "left_index",
-            "right_index",
-            "left_thumb",
-            "right_thumb",
-            "left_hip",
-            "right_hip",
-            "left_knee",
-            "right_knee",
-            "left_ankle",
-            "right_ankle",
-            "left_heel",
-            "right_heel",
-            "left_foot_index",
-            "right_foot_index",
-        ]
-
-        for idx, name in enumerate(landmark_names):
-            if idx < len(landmarks.landmark):
-                lm = landmarks.landmark[idx]
-                keypoints[name] = {
-                    "x": int(lm.x * width),
-                    "y": int(lm.y * height),
-                    "z": lm.z,  # Relative depth
-                    "visibility": lm.visibility,
-                }
-
-        return keypoints
 
     def _calculate_angles(self, keypoints: Dict) -> Dict:
         """Calculate key body angles for swimming technique."""

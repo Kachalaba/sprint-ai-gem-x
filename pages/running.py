@@ -12,26 +12,11 @@ import streamlit as st
 from video_analysis.ai_coach import get_ai_coaching
 from video_analysis.athlete_database import save_analysis_to_db
 from video_analysis.frame_extractor import extract_frames_from_video
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 from video_analysis.running_analyzer import RunningAnalysis, generate_running_chart
 from video_analysis.swimmer_detector import detect_swimmer_in_frames
 
 logger = logging.getLogger(__name__)
-
-
-@st.cache_resource
-def _load_mediapipe_pose():
-    """Load and cache MediaPipe Pose model (loaded once per Streamlit session)."""
-    import mediapipe as mp
-
-    from video_analysis.constants import MIN_DETECTION_CONFIDENCE, MIN_TRACKING_CONFIDENCE
-
-    return mp.solutions.pose.Pose(
-        static_image_mode=False,
-        model_complexity=2,
-        min_detection_confidence=MIN_DETECTION_CONFIDENCE,
-        min_tracking_confidence=MIN_TRACKING_CONFIDENCE,
-        enable_segmentation=False,
-    )
 
 
 def render_running_tab():
@@ -198,48 +183,11 @@ def analyze_running(
             first_frame = cv2.imread(first_path)
             h, w = first_frame.shape[:2]
 
-            # Full 33-point landmark mapping
-            FULL_LANDMARK_MAP = {
-                0: "nose",
-                1: "left_eye_inner",
-                2: "left_eye",
-                3: "left_eye_outer",
-                4: "right_eye_inner",
-                5: "right_eye",
-                6: "right_eye_outer",
-                7: "left_ear",
-                8: "right_ear",
-                9: "mouth_left",
-                10: "mouth_right",
-                11: "left_shoulder",
-                12: "right_shoulder",
-                13: "left_elbow",
-                14: "right_elbow",
-                15: "left_wrist",
-                16: "right_wrist",
-                17: "left_pinky",
-                18: "right_pinky",
-                19: "left_index",
-                20: "right_index",
-                21: "left_thumb",
-                22: "right_thumb",
-                23: "left_hip",
-                24: "right_hip",
-                25: "left_knee",
-                26: "right_knee",
-                27: "left_ankle",
-                28: "right_ankle",
-                29: "left_heel",
-                30: "right_heel",
-                31: "left_toe",
-                32: "right_toe",
-            }
-
             # Minimum landmark confidence to accept a detection.
-            # 0.3 keeps distant runners visible; MediaPipe visibility drops as
+            # 0.3 keeps distant runners visible; model confidence drops as
             # the silhouette shrinks even when keypoints are correct.
             MIN_LANDMARK_VISIBILITY = 0.3
-            # Minimum crop dimension fed to MediaPipe (upscale smaller crops)
+            # Minimum crop dimension fed to GEM-X (upscale smaller crops)
             MIN_CROP_SIZE = 256
 
             keypoints_list = []
@@ -450,19 +398,7 @@ def analyze_running(
             #   • Fresh Pose instance per analysis → no state bleeding between
             #     different video uploads in the same session
             # ----------------------------------------------------------------
-            import mediapipe as _mp
-
-            pose_hq = _mp.solutions.pose.Pose(
-                static_image_mode=False,
-                model_complexity=2,  # most accurate model
-                smooth_landmarks=True,  # MediaPipe built-in Kalman
-                enable_segmentation=False,
-                # Loose confidences so back-view / distant runners are
-                # not dropped. YOLO bbox + spatial guards downstream
-                # filter out spurious detections.
-                min_detection_confidence=0.2,
-                min_tracking_confidence=0.4,
-            )
+            pose_hq = get_gemx_pose_backend()
 
             # YOLO-based target bbox tracking (IoU + centroid)
             target_bbox = None  # current frame's confirmed YOLO bbox
@@ -582,17 +518,15 @@ def analyze_running(
                             )
                             crop_h, crop_w = crop.shape[:2]
 
-                        rgb_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
-                        mp_result = pose_hq.process(rgb_crop)
+                        pose_result = pose_hq.process_frame(crop)
 
-                        if mp_result.pose_landmarks:
+                        if pose_result.detected:
                             raw_kps = {}
-                            for idx, name in FULL_LANDMARK_MAP.items():
-                                lm = mp_result.pose_landmarks.landmark[idx]
-                                if lm.visibility >= MIN_LANDMARK_VISIBILITY:
+                            for name, landmark in pose_result.canonical.items():
+                                if landmark.confidence >= MIN_LANDMARK_VISIBILITY:
                                     # Project back: undo upscale, add crop origin
-                                    abs_x = cx1 + (lm.x * crop_w) / scale
-                                    abs_y = cy1 + (lm.y * crop_h) / scale
+                                    abs_x = cx1 + landmark.x / scale
+                                    abs_y = cy1 + landmark.y / scale
                                     raw_kps[name] = (abs_x, abs_y)
 
                             if raw_kps:
@@ -682,7 +616,6 @@ def analyze_running(
                 if i % 20 == 0:
                     progress_bar.progress(30 + int(25 * (i / len(frame_result["frames"]))))
 
-            pose_hq.close()  # release fresh instance
             progress_bar.progress(55)
 
             num_persons = len(persons_detected) if persons_detected else 1

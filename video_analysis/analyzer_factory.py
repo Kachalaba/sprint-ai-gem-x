@@ -22,10 +22,10 @@ logger = logging.getLogger(__name__)
 @st.cache_resource
 def get_gemx_pose_backend():
     """Return the process-wide NVIDIA GEM-X/CoreML pose backend."""
-    from video_analysis.gemx_engine import GemXPoseBackend
+    from video_analysis.gemx_engine.factory import get_gemx_pose_backend as get_backend
 
     logger.info("Creating GEM-X pose backend")
-    return GemXPoseBackend()
+    return get_backend()
 
 
 @st.cache_resource

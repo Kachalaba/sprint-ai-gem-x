@@ -31,3 +31,14 @@ def test_soma_mapping_omits_low_confidence_points() -> None:
 def test_soma_mapping_rejects_invalid_input_shape() -> None:
     with pytest.raises(ValueError, match=r"\(77, 3\)"):
         soma77_to_canonical(np.zeros((33, 3)), width=640, height=480)
+
+
+def test_soma_mapping_exposes_running_toe_aliases() -> None:
+    points = np.zeros((77, 3), dtype=np.float32)
+    points[71] = [100.0, 200.0, 0.9]
+    points[76] = [300.0, 200.0, 0.9]
+
+    result = soma77_to_canonical(points, width=640, height=480)
+
+    assert result.canonical["left_toe"] is result.canonical["left_foot_index"]
+    assert result.canonical["right_toe"] is result.canonical["right_foot_index"]

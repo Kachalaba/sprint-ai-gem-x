@@ -10,9 +10,9 @@ from typing import Any, Iterator, Union
 import cv2
 import numpy as np
 
-from video_analysis.base_analyzer import get_pose_detector, get_pose_processing_lock
 from video_analysis.cycling_analyzer import CyclingAnalysis, CyclingAnalyzer
 from video_analysis.frame_extractor import extract_frames_from_video
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 from video_analysis.swimmer_detector import detect_swimmer_in_frames
 
 from .video_encoding import finalize_browser_video, open_intermediate_writer
@@ -25,25 +25,6 @@ MIN_POSE_COVERAGE = 35.0
 BBOX_PADDING_PCT = 18
 EMA_ALPHA = 0.65
 YOLO_CONFIDENCE = 0.25
-_POSE_PROCESSING_LOCK = get_pose_processing_lock()
-
-LANDMARK_MAP = {
-    0: "nose",
-    11: "left_shoulder",
-    12: "right_shoulder",
-    13: "left_elbow",
-    14: "right_elbow",
-    15: "left_wrist",
-    16: "right_wrist",
-    23: "left_hip",
-    24: "right_hip",
-    25: "left_knee",
-    26: "right_knee",
-    27: "left_ankle",
-    28: "right_ankle",
-}
-
-
 @dataclass
 class ProgressEvent:
     pct: int
@@ -140,20 +121,16 @@ def _extract_pose(
     if crop.size == 0:
         return {}
 
-    pose = get_pose_detector(video_mode=True)
-    with _POSE_PROCESSING_LOCK:
-        result = pose.process(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
-    if not result.pose_landmarks:
+    pose = get_gemx_pose_backend().process_frame(crop)
+    if not pose.detected:
         return {}
 
-    crop_h, crop_w = crop.shape[:2]
     keypoints: dict[str, tuple[float, float]] = {}
-    for index, name in LANDMARK_MAP.items():
-        landmark = result.pose_landmarks.landmark[index]
-        if landmark.visibility < MIN_LANDMARK_VISIBILITY:
+    for name, landmark in pose.canonical.items():
+        if landmark.confidence < MIN_LANDMARK_VISIBILITY:
             continue
-        x = x1 + landmark.x * crop_w
-        y = y1 + landmark.y * crop_h
+        x = x1 + landmark.x
+        y = y1 + landmark.y
         previous = ema_state.get(name)
         if previous is not None:
             x = EMA_ALPHA * x + (1 - EMA_ALPHA) * previous[0]
