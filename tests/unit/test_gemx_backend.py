@@ -1,4 +1,6 @@
 from pathlib import Path
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -98,3 +100,31 @@ def test_backend_maps_all_video_frames_and_3d_artifacts(tmp_path: Path) -> None:
     assert result.frames[0].canonical["left_shoulder"].normalized_y == 0.5
     assert result.motion.frame_count == 2
     assert result.motion.pose_path == str(tmp_path / "analysis" / "hpe_results.pt")
+
+
+def test_temporal_video_inference_does_not_block_live_frames(tmp_path: Path) -> None:
+    video_started = threading.Event()
+    release_video = threading.Event()
+
+    class SlowVideoRuntime(FakeRuntime):
+        def infer_video(self, video_path: Path, output_dir: Path) -> VendorVideoResult:
+            video_started.set()
+            release_video.wait(timeout=2)
+            return super().infer_video(video_path, output_dir)
+
+    backend = GemXPoseBackend(runtime_factory=SlowVideoRuntime)
+    worker = threading.Thread(
+        target=backend.process_video,
+        args=(tmp_path / "clip.mp4", tmp_path / "analysis"),
+    )
+    worker.start()
+    assert video_started.wait(timeout=1)
+
+    started = time.perf_counter()
+    pose = backend.process_frame(np.zeros((50, 100, 3), dtype=np.uint8))
+    elapsed = time.perf_counter() - started
+
+    release_video.set()
+    worker.join(timeout=1)
+    assert pose.detected is True
+    assert elapsed < 0.2

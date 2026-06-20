@@ -86,8 +86,10 @@ class GemXPoseBackend:
     def process_video(self, video_path: Path, output_dir: Path) -> GemXVideoAnalysis:
         try:
             runtime = self._get_runtime()
-            with self._inference_lock:
-                result = runtime.infer_video(Path(video_path), Path(output_dir))
+            # Full temporal GEM-X runs in its own vendor subprocess. Keeping it
+            # behind the frame-inference lock would freeze the live overlay for
+            # the entire 3D window, so only in-process frame inference is locked.
+            result = runtime.infer_video(Path(video_path), Path(output_dir))
             frames = tuple(
                 soma77_to_canonical(
                     frame,

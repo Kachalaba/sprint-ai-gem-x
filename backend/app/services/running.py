@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from video_analysis.frame_extractor import extract_frames_from_video  # noqa: E402
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend  # noqa: E402
+from video_analysis.gemx_engine.video import analyze_uploaded_video  # noqa: E402
 from video_analysis.running_analyzer import RunningAnalysis  # noqa: E402
 from video_analysis.running_analyzer import RunningAnalyzer
 from video_analysis.swimmer_detector import detect_swimmer_in_frames  # noqa: E402
@@ -224,7 +225,14 @@ def analyze_running_video(
     frames_dir = output_dir / "frames"
     detections_dir = output_dir / "detections"
 
-    yield ProgressEvent(2, "Extracting frames")
+    yield ProgressEvent(2, "Running NVIDIA GEM-X whole-body 3D analysis")
+    try:
+        gemx_video = analyze_uploaded_video(video_path, output_dir / "gemx")
+    except (OSError, RuntimeError, ValueError) as exc:
+        yield ErrorEvent(f"GEM-X video analysis failed: {exc}")
+        return
+
+    yield ProgressEvent(8, "Extracting frames")
     frame_result = extract_frames_from_video(
         str(video_path),
         output_dir=str(frames_dir),
@@ -496,6 +504,8 @@ def analyze_running_video(
         "frames_total": len(frames),
         "frames_with_pose": frames_with_pose,
         "video_path": str(annotated_path.relative_to(output_dir)),
+        "engine": dict(gemx_video.engine),
+        "motion_3d": dict(gemx_video.motion_3d),
     }
     yield ProgressEvent(100, "Done")
     yield ResultEvent(payload)

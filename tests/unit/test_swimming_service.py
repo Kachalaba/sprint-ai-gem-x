@@ -10,6 +10,7 @@ import numpy as np
 
 from backend.app.services.swimming import ObservationBatch, _pose_landmarks, analyze_swimming_video
 from video_analysis.gemx_engine.backend import GemXPoseBackend
+from video_analysis.gemx_engine.video import UploadedGemXResult
 from video_analysis.waterline_analyzer import WaterlineEstimate
 
 
@@ -111,6 +112,14 @@ def _fake_renderer(batch, selected_cycles, technique, output_path):
     return output_path
 
 
+def _fake_gemx_video(video_path: Path, output_dir: Path) -> UploadedGemXResult:
+    return UploadedGemXResult(
+        keypoint_frames=(),
+        engine={"name": "nvidia-gem-x", "provider": "CoreMLExecutionProvider"},
+        motion_3d={"frame_count": 12, "pose_path": "gemx/hpe_results.pt"},
+    )
+
+
 def test_pipeline_emits_stable_stages_and_structured_result(tmp_path):
     events = list(
         analyze_swimming_video(
@@ -118,10 +127,12 @@ def test_pipeline_emits_stable_stages_and_structured_result(tmp_path):
             output_dir=tmp_path,
             observation_provider=_provider(cycles=4),
             render_video=_fake_renderer,
+            gemx_video_provider=_fake_gemx_video,
         )
     )
 
     assert [event.stage for event in events if event.type == "progress"] == [
+        "gemx_3d",
         "quality_gate",
         "tracking",
         "waterline",
@@ -144,6 +155,8 @@ def test_pipeline_emits_stable_stages_and_structured_result(tmp_path):
     assert result["waterline_baseline"]["observed_coverage_pct"] >= 75.0
     assert result["waterline_baseline"]["confidence_pct"] == 90.0
     assert result["waterline_baseline"]["drift_pct"] < 2.0
+    assert result["engine"]["provider"] == "CoreMLExecutionProvider"
+    assert result["motion_3d"]["frame_count"] == 12
 
 
 def test_pipeline_returns_reshoot_error_for_one_cycle(tmp_path):
@@ -153,6 +166,7 @@ def test_pipeline_returns_reshoot_error_for_one_cycle(tmp_path):
             output_dir=tmp_path,
             observation_provider=_provider(cycles=1),
             render_video=_fake_renderer,
+            gemx_video_provider=_fake_gemx_video,
         )
     )
 
@@ -174,6 +188,7 @@ def test_pipeline_preserves_partial_quality_warnings(tmp_path):
             output_dir=tmp_path,
             observation_provider=lambda video_path, output_dir, fps: batch,
             render_video=_fake_renderer,
+            gemx_video_provider=_fake_gemx_video,
         )
     )
 

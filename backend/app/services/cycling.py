@@ -13,6 +13,7 @@ import numpy as np
 from video_analysis.cycling_analyzer import CyclingAnalysis, CyclingAnalyzer
 from video_analysis.frame_extractor import extract_frames_from_video
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend
+from video_analysis.gemx_engine.video import analyze_uploaded_video
 from video_analysis.swimmer_detector import detect_swimmer_in_frames
 
 from .video_encoding import finalize_browser_video, open_intermediate_writer
@@ -151,7 +152,14 @@ def analyze_cycling_video(
     frames_dir = output_dir / "frames"
     detections_dir = output_dir / "detections"
 
-    yield ProgressEvent(2, "Extracting cycling frames")
+    yield ProgressEvent(2, "Running NVIDIA GEM-X whole-body 3D analysis")
+    try:
+        gemx_video = analyze_uploaded_video(video_path, output_dir / "gemx")
+    except (OSError, RuntimeError, ValueError) as exc:
+        yield ErrorEvent(f"GEM-X video analysis failed: {exc}")
+        return
+
+    yield ProgressEvent(8, "Extracting cycling frames")
     frame_result = extract_frames_from_video(
         str(video_path),
         output_dir=str(frames_dir),
@@ -250,6 +258,8 @@ def analyze_cycling_video(
         "frames_with_pose": frames_with_pose,
         "quality": quality,
         "video_path": str(annotated_path.relative_to(output_dir)),
+        "engine": dict(gemx_video.engine),
+        "motion_3d": dict(gemx_video.motion_3d),
     }
     yield ProgressEvent(100, "Cycling analysis complete")
     yield ResultEvent(payload)

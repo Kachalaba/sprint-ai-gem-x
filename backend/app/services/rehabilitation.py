@@ -16,6 +16,7 @@ from video_analysis.biomechanics_visualizer import BiomechanicsVisualizer
 from video_analysis.frame_extractor import extract_frames_from_video
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 from video_analysis.gemx_engine.live import GemXLiveEngine, GemXTemporalWindowProcessor
+from video_analysis.gemx_engine.video import analyze_uploaded_video
 from video_analysis.rehab_analyzer import RehabAnalyzer
 
 from .camera_level import CameraLevelEstimator
@@ -295,7 +296,9 @@ def analyze_rehabilitation_video(
             on_progress(pct, label)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    progress(5, "Extracting frames")
+    progress(2, "Running NVIDIA GEM-X whole-body 3D analysis")
+    gemx_video = analyze_uploaded_video(video_path, output_dir / "gemx")
+    progress(8, "Extracting frames")
     frame_result = extract_frames_from_video(
         str(video_path),
         output_dir=str(output_dir / "frames"),
@@ -361,6 +364,8 @@ def analyze_rehabilitation_video(
         "frames_total": len(frames),
         "frames_with_pose": sum(1 for item in keypoint_frames if item),
         "video_path": "annotated.mp4" if annotated_path.exists() else None,
+        "engine": dict(gemx_video.engine),
+        "motion_3d": dict(gemx_video.motion_3d),
     }
 
 

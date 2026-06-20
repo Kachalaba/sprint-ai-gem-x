@@ -24,6 +24,10 @@ from video_analysis.constants import (  # noqa: E402
 )
 from video_analysis.frame_extractor import extract_frames_from_video  # noqa: E402
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend  # noqa: E402
+from video_analysis.gemx_engine.video import (  # noqa: E402
+    UploadedGemXResult,
+    analyze_uploaded_video,
+)
 from video_analysis.swimmer_detector import detect_swimmer_in_frames  # noqa: E402
 from video_analysis.swimming_cycle_selector import StrokeCycle, SwimmingCycleSelector  # noqa: E402
 from video_analysis.swimming_technique_analyzer import SwimmingTechniqueAnalyzer  # noqa: E402
@@ -109,6 +113,7 @@ VideoRenderer = Callable[
     [ObservationBatch, Sequence[StrokeCycle], Mapping[str, Any], Path],
     Path,
 ]
+GemXVideoProvider = Callable[[Path, Path], UploadedGemXResult]
 
 
 def analyze_swimming_video(
@@ -118,11 +123,20 @@ def analyze_swimming_video(
     *,
     observation_provider: Optional[ObservationProvider] = None,
     render_video: Optional[VideoRenderer] = None,
+    gemx_video_provider: Optional[GemXVideoProvider] = None,
 ) -> Iterator[Event]:
     """Run the complete side-view freestyle pipeline and yield transport-neutral events."""
     output_dir.mkdir(parents=True, exist_ok=True)
     provider = observation_provider or _collect_observations
     renderer = render_video or _render_annotated_video
+    gemx_provider = gemx_video_provider or analyze_uploaded_video
+
+    yield ProgressEvent("gemx_3d", 2, "Running NVIDIA GEM-X whole-body 3D analysis")
+    try:
+        gemx_video = gemx_provider(video_path, output_dir / "gemx")
+    except (OSError, RuntimeError, ValueError) as exc:
+        yield ErrorEvent(code="gemx_failed", message=f"GEM-X video analysis failed: {exc}")
+        return
 
     yield ProgressEvent("quality_gate", 5, "Checking video quality")
     yield ProgressEvent("tracking", 18, "Locking on to the primary swimmer")
@@ -195,6 +209,8 @@ def analyze_swimming_video(
         "frames_total": len(batch.observations),
         "frames_with_pose": sum(bool(item.get("landmarks")) for item in batch.observations),
         "video_path": str(rendered_path.relative_to(output_dir)),
+        "engine": dict(gemx_video.engine),
+        "motion_3d": dict(gemx_video.motion_3d),
     }
     yield ProgressEvent("completed", 100, "Analysis complete")
     yield ResultEvent(payload)
