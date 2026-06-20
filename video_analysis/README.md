@@ -1,0 +1,209 @@
+# 🎥 Video Analysis Module
+
+Модуль автоматического анализа видео с тренировок по плаванию.
+
+## 🚀 Функции
+
+### ✅ Реализовано:
+
+1. **Извлечение кадров** (`frame_extractor.py`)
+   - Извлекает кадры из видео (MP4)
+   - Настраиваемая частота (FPS)
+   - Макс. длительность: 60 сек
+
+2. **Детекция пловца** (`swimmer_detector.py`)
+   - YOLO v8 для поиска пловца
+   - Определение положения на каждом кадре
+   - Оценка номера дорожки
+   - Визуализация с bounding boxes
+
+3. **Анализ сплитов** (`split_analyzer.py`)
+   - Детекция касаний стенки
+   - Расчёт времени на отрезках
+   - Оценка скорости
+   - Подсчёт частоты гребков
+
+4. **Генерация отчётов** (`report_generator.py`)
+   - Текстовые резюме (тренер/атлет)
+   - Графики прогресса
+   - PDF отчёты
+   - Рекомендации
+
+5. **Локальный запуск** (`examples/run_local_video_analysis.py`)
+   - End-to-end пример без Telegram
+   - Консольный запуск с путём к mp4
+   - Выход: кадры, детекции, JSON + PDF/PNG отчёты
+6. **Видео-оверлеи** (`video_overlay.py`)
+   - Строит mp4 с боксами, осями тела и отметками касаний
+   - Позволяет просматривать ключевые моменты в реальном времени
+
+## 📦 Установка
+
+```bash
+# Базовые зависимости проекта
+pip install -r requirements.txt
+
+# Модели и визуализации для видеоаналитики
+pip install -r video_analysis/requirements.txt
+
+# (Linux) Системная библиотека для OpenCV, если нужна
+sudo apt-get install -y libgl1
+
+# Скачать YOLO модель (автоматически при первом запуске)
+```
+
+## 🎯 Использование
+
+### Быстрый локальный запуск (CLI):
+
+```bash
+python examples/run_local_video_analysis.py \
+  --video path/to/video.mp4 \
+  --output ./run_outputs/session_01 \
+  --fps 2 \
+  --pool-length 25 \
+  --athlete "Атлет"
+```
+
+Итог: `run_outputs/session_01` содержит кадры, детекции, `analysis.json` и PDF/PNG отчёты; логи — в `logs/bot.log`.
+
+### Программно (как библиотека):
+
+```python
+from video_analysis.frame_extractor import extract_frames_from_video
+from video_analysis.swimmer_detector import detect_swimmer_in_frames
+from video_analysis.split_analyzer import analyze_swimming_video
+from video_analysis.video_overlay import VideoOverlayGenerator
+from video_analysis.report_generator import ReportGenerator
+
+# 1. Извлечь кадры
+frames = extract_frames_from_video("video.mp4", fps=2)
+
+# 2. Детектировать пловца
+detections = detect_swimmer_in_frames(frames["frames"])
+
+# 3. Анализировать
+analysis = analyze_swimming_video(detections["detections"])
+
+# 4. Сгенерировать отчёт
+generator = ReportGenerator()
+report = generator.generate_complete_report(analysis, "Иван Петров")
+
+# 5. Собрать аннотированное видео
+overlay = VideoOverlayGenerator(fps=2.0)
+overlay_path = overlay.generate_annotated_video(
+    frames["frames"], detections["detections"], analysis
+)
+```
+
+## 📊 Пример вывода
+
+### Анализ:
+```json
+{
+  "summary": {
+    "total_distance_m": 50.0,
+    "total_time_s": 28.5,
+    "average_speed_mps": 1.75,
+    "average_pace_per_100m": 57.0
+  },
+  "stroke_rate_spm": 55.2,
+  "splits": [
+    {
+      "split_number": 1,
+      "time_seconds": 14.0,
+      "speed_mps": 1.79
+    },
+    {
+      "split_number": 2,
+      "time_seconds": 14.5,
+      "speed_mps": 1.72
+    }
+  ]
+}
+```
+
+## 🔧 Настройка
+
+### Параметры пула:
+```python
+analyzer = SplitAnalyzer(
+    pool_length=25.0,  # метров
+    fps=2.0,           # кадров/сек
+)
+```
+
+### Точность детекции:
+```python
+detector = SwimmerDetector(
+    model_name="yolov8n.pt",  # n/s/m/l/x
+)
+```
+
+## 📈 Roadmap
+
+### Следующие фичи:
+
+1. **Видео-оверлеи** 
+   - Анимация ошибок прямо в видео
+   - Траектория движения
+   
+2. **Сравнение с эталоном**
+   - Загрузка эталонного видео
+   - Сопоставление техники
+   
+3. **Google Sheets интеграция**
+   - Автосохранение результатов
+   - История анализов
+   
+4. **Адаптивные советы**
+   - По уровню подготовки
+   - По возрасту атлета
+   
+5. **API для клубов**
+   - Массовая обработка
+   - Групповые отчёты
+
+## 🧪 Тестирование / проверки локального пайплайна
+
+```bash
+# Проверка зависимостей
+pip install -r requirements.txt
+pip install -r video_analysis/requirements.txt
+
+# Запуск сквозного примера (создаст run_outputs/*)
+python examples/run_local_video_analysis.py --video path/to/video.mp4 --output ./run_outputs/demo
+```
+
+## 📝 Требования к видео
+
+- **Формат:** MP4, MOV
+- **Длительность:** до 60 сек
+- **Качество:** 720p+
+- **Ракурс:** сбоку или сверху
+- **Освещение:** хорошее
+- **Стабильность:** без тряски
+
+## ⚡ Производительность
+
+- **Извлечение кадров:** ~5 сек / 60s видео
+- **Детекция:** ~1 сек / кадр
+- **Анализ:** ~2 сек
+- **Генерация отчёта:** ~3 сек
+- **Итого:** ~2 мин на 60s видео
+
+## 🔒 Безопасность и хранение
+
+- Видео и артефакты остаются локально; ничего не уходит наружу
+- Логи пишутся в `logs/bot.log` с ротацией (5 MB, 3 бэкапа)
+- Удаляйте временные кадры/детекции после анализа при необходимости
+
+## 📚 Документация
+
+См. docstrings в каждом модуле и `examples/run_local_video_analysis.py` для полного сквозного примера.
+
+---
+
+**Статус:** 🚧 На пути к продакшн после локального тестирования с реальными видео
+**Версия:** 1.1.0
+**Создано:** 20 ноября 2025

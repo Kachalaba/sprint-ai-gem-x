@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+env/
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Logs
+*.log
+logs/
+
+# Security
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.csr
+creds.json
+creds/
+
+# Build
+build/
+dist/
+*.egg-info/
+sprint_bot.egg-info/
+
+# Test
+.coverage
+coverage.xml
+test_*/
+.pytest_cache/
+
+# ML Models (large files)
+*.pt
+*.pth
+*.onnx
+vendor/GEM-X/inputs/pretrained/
+vendor/GEM-X/inputs/onnx/
+models/gem-x/
+
+# Video Analysis Results (IMPORTANT - don't commit!)
+streamlit_outputs/
+biomech_full_test/
+test_overlay_demo/
+test_results/
+test_results2/
+test_videos/
+data/session-artifacts/
+data/session-videos/
+data/*.pre-clinical-*.db
+data/*.db
+benchmarks/results/
+
+# Media files
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+!docs/*.png
+!docs/*.jpg
+
+# Temporary
+*.tmp
+*.temp
+.cache/
+.worktrees/
