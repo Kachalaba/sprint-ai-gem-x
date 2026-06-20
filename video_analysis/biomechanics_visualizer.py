@@ -63,7 +63,13 @@ class BiomechanicsVisualizer:
             "right_ankle": deque(maxlen=trajectory_length),
         }
 
-    def process_frame(self, frame: np.ndarray, idx: int = 0, bbox: List[int] = None):
+    def process_frame(
+        self,
+        frame: np.ndarray,
+        idx: int = 0,
+        bbox: List[int] = None,
+        pose=None,
+    ):
         """Process frame, return (annotated, data)."""
         if frame is None:
             return frame, {"has_pose": False}
@@ -85,7 +91,7 @@ class BiomechanicsVisualizer:
         else:
             crop = frame
 
-        pose = self.pose_backend.process_frame(crop)
+        pose = pose or self.pose_backend.process_frame(crop)
         if not pose.detected:
             return annotated, {"has_pose": False, "frame_index": idx}
 

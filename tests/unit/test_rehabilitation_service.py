@@ -1,6 +1,7 @@
 """Tests for stateful web rehabilitation sessions."""
 
 import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -151,3 +152,68 @@ def test_live_session_excludes_detected_body_from_camera_level():
     assert y1 < 30
     assert x2 > 75
     assert y2 > 95
+
+
+def test_live_session_uses_two_lane_engine_and_exposes_diagnostics():
+    pose_token = object()
+
+    class FakeLiveEngine:
+        def process_frame(self, frame):
+            return pose_token
+
+        def snapshot(self):
+            return SimpleNamespace(
+                motion_3d={"window": 120},
+                motion_3d_age_ms=25.0,
+                temporal_error=None,
+                stats=SimpleNamespace(
+                    received_frames=1,
+                    processed_frames=1,
+                    dropped_frames=0,
+                    queue_depth=0,
+                    inference_fps=24.0,
+                    latency_p50_ms=40.0,
+                    latency_p95_ms=48.0,
+                ),
+            )
+
+        def close(self):
+            pass
+
+    class PoseAwareProcessor(_FakePoseProcessor):
+        def process_frame(self, frame, index, bbox=None, pose=None):
+            assert pose is pose_token
+            return super().process_frame(frame, index, bbox)
+
+    session = LiveRehabSession(
+        protocol="shoulder_flexion",
+        fps=5.0,
+        pose_processor=PoseAwareProcessor(),
+        live_engine=FakeLiveEngine(),
+        analyzer=_FakeAnalyzer(),
+        camera_level=_FakeLevel(),
+    )
+
+    update = session.process_frame(np.zeros((100, 100, 3), dtype=np.uint8))
+
+    assert update["motion_3d"] == {"window": 120}
+    assert update["motion_3d_age_ms"] == 25.0
+    assert update["performance"]["inference_fps"] == 24.0
+
+
+def test_registry_cleanup_closes_live_engine():
+    closed = []
+
+    class ClosableSession:
+        def __init__(self):
+            self.id = "closable"
+            self.last_active = time.monotonic()
+
+        def close(self):
+            closed.append(True)
+
+    registry = LiveRehabRegistry(session_factory=lambda protocol, fps: ClosableSession())
+    registry.create("shoulder_flexion", 5.0)
+
+    assert registry.delete("closable") is True
+    assert closed == [True]

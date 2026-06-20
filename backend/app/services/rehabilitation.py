@@ -14,6 +14,8 @@ import numpy as np
 
 from video_analysis.biomechanics_visualizer import BiomechanicsVisualizer
 from video_analysis.frame_extractor import extract_frames_from_video
+from video_analysis.gemx_engine.factory import get_gemx_pose_backend
+from video_analysis.gemx_engine.live import GemXLiveEngine, GemXTemporalWindowProcessor
 from video_analysis.rehab_analyzer import RehabAnalyzer
 
 from .camera_level import CameraLevelEstimator
@@ -28,6 +30,29 @@ DEFAULT_ANALYSIS_INTERVAL = 3
 LIVE_SESSION_TTL_SECONDS = 600.0
 MAX_LIVE_SESSIONS = 32
 _POSE_PROCESSING_LOCK = threading.Lock()
+
+
+def _live_performance(snapshot: Optional[Any]) -> Dict[str, Any]:
+    if snapshot is None:
+        return {
+            "received_frames": 0,
+            "processed_frames": 0,
+            "dropped_frames": 0,
+            "queue_depth": 0,
+            "inference_fps": 0.0,
+            "latency_p50_ms": 0.0,
+            "latency_p95_ms": 0.0,
+        }
+    stats = snapshot.stats
+    return {
+        "received_frames": stats.received_frames,
+        "processed_frames": stats.processed_frames,
+        "dropped_frames": stats.dropped_frames,
+        "queue_depth": stats.queue_depth,
+        "inference_fps": round(stats.inference_fps, 2),
+        "latency_p50_ms": round(stats.latency_p50_ms, 2),
+        "latency_p95_ms": round(stats.latency_p95_ms, 2),
+    }
 
 
 def _normalize_keypoints(
@@ -76,6 +101,7 @@ class LiveRehabSession:
         protocol: str,
         fps: float,
         pose_processor: Optional[Any] = None,
+        live_engine: Optional[Any] = None,
         analyzer: Optional[Any] = None,
         camera_level: Optional[Any] = None,
         max_frames: int = MAX_LIVE_WINDOW_FRAMES,
@@ -84,7 +110,22 @@ class LiveRehabSession:
         self.id = uuid.uuid4().hex[:16]
         self.protocol = protocol
         self.fps = fps if fps > 0 else 5.0
-        self.pose_processor = pose_processor or BiomechanicsVisualizer(trajectory_length=20)
+        if pose_processor is None:
+            backend = get_gemx_pose_backend()
+            self.pose_processor = BiomechanicsVisualizer(
+                trajectory_length=20,
+                pose_backend=backend,
+            )
+            self.live_engine = live_engine or GemXLiveEngine(
+                backend,
+                temporal_inference=GemXTemporalWindowProcessor(backend, fps=self.fps),
+                temporal_window=120,
+                temporal_stride=30,
+                minimum_temporal_frames=120,
+            )
+        else:
+            self.pose_processor = pose_processor
+            self.live_engine = live_engine
         self.analyzer = analyzer or RehabAnalyzer(fps=self.fps)
         self.camera_level = camera_level or CameraLevelEstimator()
         self.keypoint_frames: Deque[Dict[str, Dict[str, float]]] = deque(maxlen=max_frames)
@@ -104,8 +145,17 @@ class LiveRehabSession:
         with self._lock:
             self.frame_count += 1
             self.last_active = time.monotonic()
-            with _POSE_PROCESSING_LOCK:
-                _, pose_data = self.pose_processor.process_frame(frame, self.frame_count)
+            if self.live_engine is not None:
+                pose = self.live_engine.process_frame(frame)
+                with _POSE_PROCESSING_LOCK:
+                    _, pose_data = self.pose_processor.process_frame(
+                        frame,
+                        self.frame_count,
+                        pose=pose,
+                    )
+            else:
+                with _POSE_PROCESSING_LOCK:
+                    _, pose_data = self.pose_processor.process_frame(frame, self.frame_count)
             height, width = frame.shape[:2]
             raw_keypoints = pose_data.get("keypoints", {}) if pose_data.get("has_pose") else {}
             normalized = _normalize_keypoints(raw_keypoints, width, height)
@@ -124,6 +174,7 @@ class LiveRehabSession:
                 if calibrate
                 else self.camera_level.measure(frame, athlete_bbox=athlete_bbox)
             )
+            live_snapshot = self.live_engine.snapshot() if self.live_engine is not None else None
             self.latest_update = {
                 "session_id": self.id,
                 "sequence": self.frame_count,
@@ -132,6 +183,10 @@ class LiveRehabSession:
                 "posture": posture,
                 "camera_level": level,
                 "report": self._report,
+                "motion_3d": live_snapshot.motion_3d if live_snapshot else None,
+                "motion_3d_age_ms": live_snapshot.motion_3d_age_ms if live_snapshot else None,
+                "temporal_error": live_snapshot.temporal_error if live_snapshot else None,
+                "performance": _live_performance(live_snapshot),
             }
             return self.latest_update
 
@@ -153,7 +208,15 @@ class LiveRehabSession:
                     "relative": True,
                 },
                 "report": None,
+                "motion_3d": None,
+                "motion_3d_age_ms": None,
+                "temporal_error": None,
+                "performance": _live_performance(None),
             }
+
+    def close(self) -> None:
+        if self.live_engine is not None:
+            self.live_engine.close()
 
 
 class LiveRehabRegistry:
@@ -176,7 +239,9 @@ class LiveRehabRegistry:
         now = time.monotonic()
         stale = [sid for sid, session in self._sessions.items() if now - session.last_active > self._ttl]
         for sid in stale:
-            self._sessions.pop(sid, None)
+            session = self._sessions.pop(sid, None)
+            if session is not None and hasattr(session, "close"):
+                session.close()
         return len(stale)
 
     def create(self, protocol: str, fps: float) -> LiveRehabSession:
@@ -187,7 +252,9 @@ class LiveRehabRegistry:
             # active session if we are still at capacity.
             while len(self._sessions) >= self._max:
                 oldest = min(self._sessions.values(), key=lambda item: item.last_active)
-                self._sessions.pop(oldest.id, None)
+                removed = self._sessions.pop(oldest.id, None)
+                if removed is not None and hasattr(removed, "close"):
+                    removed.close()
             self._sessions[session.id] = session
         return session
 
@@ -197,7 +264,10 @@ class LiveRehabRegistry:
 
     def delete(self, session_id: str) -> bool:
         with self._lock:
-            return self._sessions.pop(session_id, None) is not None
+            session = self._sessions.pop(session_id, None)
+        if session is not None and hasattr(session, "close"):
+            session.close()
+        return session is not None
 
     def purge_expired(self) -> int:
         """Public hook for a scheduler/health check to reap idle sessions."""

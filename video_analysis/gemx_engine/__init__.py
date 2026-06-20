@@ -2,6 +2,7 @@
 
 from .backend import GemXPoseBackend, GemXVideoAnalysis
 from .factory import get_gemx_pose_backend
+from .live import GemXLiveEngine, GemXLiveSnapshot, GemXLiveStats, GemXTemporalWindowProcessor
 from .keypoints import SOMA77_CANONICAL_INDICES, soma77_to_canonical
 from .types import GemX3DMotion, GemXFramePose, GemXHealth, GemXLandmark
 
@@ -10,6 +11,10 @@ __all__ = [
     "GemXFramePose",
     "GemXHealth",
     "GemXLandmark",
+    "GemXLiveEngine",
+    "GemXLiveSnapshot",
+    "GemXLiveStats",
+    "GemXTemporalWindowProcessor",
     "GemXPoseBackend",
     "GemXVideoAnalysis",
     "get_gemx_pose_backend",
