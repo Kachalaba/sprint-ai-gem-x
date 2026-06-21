@@ -12,7 +12,8 @@ def test_launcher_is_native_validates_coreml_and_manages_both_processes() -> Non
     assert 'source "$ROOT/.venv/bin/activate"' in source
     assert "CoreMLExecutionProvider" in source
     assert "GEM-X model assets are missing" in source
-    assert "uvicorn backend.app.main:app" in source
+    assert "uvicorn app.main:app" in source
+    assert '--app-dir "$ROOT/backend"' in source
     assert "--port 8000" in source
     assert "npm run dev" in source
     assert "NEXT_PUBLIC_BACKEND_URL" in source

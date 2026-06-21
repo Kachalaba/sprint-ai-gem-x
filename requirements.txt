@@ -10,9 +10,9 @@ aiogram==3.4.1
 # Pinned to avoid silent breaking changes in patch/minor versions
 opencv-python==4.8.1.78
 opencv-contrib-python==4.8.1.78
-ultralytics==8.0.235           # YOLOv8 detection
-onnxruntime>=1.20,<2            # GEM-X inference via CoreML on Apple Silicon
-huggingface-hub>=0.30,<1       # Official NVIDIA GEM-X model assets
+ultralytics>=8.3,<9            # YOLOv8 detection; PyTorch 2.6+ checkpoint compatibility
+onnxruntime>=1.20,<1.23         # 1.23+ regressed external-data models on CoreML
+huggingface-hub>=1.5,<2        # Compatible with GEM-X Transformers 5.x
 websockets>=15,<16             # Low-latency live pose transport
 
 # === ML / DEEP LEARNING ===

@@ -1,11 +1,14 @@
 """Tests for stateful web rehabilitation sessions."""
 
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
+from backend.app.services import rehabilitation
 from backend.app.services.rehabilitation import LiveRehabRegistry, LiveRehabSession
+from video_analysis.gemx_engine.video import UploadedGemXResult
 
 
 class _FakePoseProcessor:
@@ -217,3 +220,55 @@ def test_registry_cleanup_closes_live_engine():
 
     assert registry.delete("closable") is True
     assert closed == [True]
+
+
+def test_uploaded_rehab_reuses_temporal_gemx_keypoints(tmp_path: Path, monkeypatch):
+    points = {
+        "left_shoulder": (30.0, 30.0),
+        "right_shoulder": (70.0, 30.0),
+        "left_elbow": (25.0, 50.0),
+        "right_elbow": (75.0, 50.0),
+        "left_wrist": (20.0, 70.0),
+        "right_wrist": (80.0, 70.0),
+        "left_hip": (40.0, 65.0),
+        "right_hip": (60.0, 65.0),
+    }
+
+    def gemx_provider(video_path, output_dir):
+        return UploadedGemXResult(
+            keypoint_frames=(points,),
+            engine={"name": "nvidia-gem-x"},
+            motion_3d={"pose_path": "hpe_results.pt"},
+        )
+
+    monkeypatch.setattr(
+        rehabilitation,
+        "extract_frames_from_video",
+        lambda *args, **kwargs: {"frames": [{"path": "frame.jpg"}]},
+    )
+    monkeypatch.setattr(rehabilitation.cv2, "imread", lambda path: np.zeros((100, 100, 3), dtype=np.uint8))
+    monkeypatch.setattr(rehabilitation, "finalize_browser_video", lambda *args: None)
+
+    class Writer:
+        def write(self, frame):
+            pass
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(
+        rehabilitation,
+        "open_intermediate_writer",
+        lambda *args, **kwargs: (Writer(), tmp_path / "intermediate.mp4"),
+    )
+
+    result = rehabilitation.analyze_rehabilitation_video(
+        tmp_path / "input.mp4",
+        tmp_path / "output",
+        "shoulder_flexion",
+        15.0,
+        gemx_video_provider=gemx_provider,
+    )
+
+    assert result["frames_with_pose"] == 1
+    assert result["report"]["valid_frames"] == 1

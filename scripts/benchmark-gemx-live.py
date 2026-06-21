@@ -39,6 +39,14 @@ def main() -> int:
         raise SystemExit(f"Could not open camera {args.camera}; allow camera access in macOS Settings")
 
     backend = get_gemx_pose_backend()
+    ok, warmup_frame = capture.read()
+    if not ok:
+        raise SystemExit("Camera opened but did not return a warm-up frame")
+    print("Warming GEM-X/CoreML before timing...")
+    warmup_started = time.perf_counter()
+    warmup_pose = backend.process_frame(warmup_frame)
+    warmup_seconds = time.perf_counter() - warmup_started
+
     temporal = None if args.no_3d else GemXTemporalWindowProcessor(backend, fps=args.fps)
     engine = GemXLiveEngine(
         backend,
@@ -52,6 +60,7 @@ def main() -> int:
     captured = rendered = last_sequence = 0
     render_seconds = 0.0
     first_3d_at = None
+    timed_elapsed = 0.0
 
     try:
         while time.monotonic() - started < args.duration:
@@ -71,12 +80,15 @@ def main() -> int:
                 last_sequence = snapshot.sequence
             if snapshot.motion_3d is not None and first_3d_at is None:
                 first_3d_at = time.monotonic() - started
+        timed_elapsed = time.monotonic() - started
     finally:
         capture.release()
+        target_sequence = max(1, engine.snapshot().stats.received_frames - engine.snapshot().stats.dropped_frames)
+        engine.wait_for_sequence(target_sequence, timeout=10.0)
+        snapshot = engine.snapshot()
         engine.close()
 
-    elapsed = max(0.001, time.monotonic() - started)
-    snapshot = engine.snapshot()
+    elapsed = max(0.001, timed_elapsed)
     stats = snapshot.stats
     health = backend.health()
     result = {
@@ -86,6 +98,8 @@ def main() -> int:
         "duration_seconds": round(elapsed, 3),
         "provider": health.provider,
         "models_ready": health.models_ready,
+        "warmup_seconds": round(warmup_seconds, 3),
+        "warmup_detected": warmup_pose.detected,
         "capture_fps": round(captured / elapsed, 2),
         "inference_fps": round(stats.inference_fps, 2),
         "render_fps": round(rendered / elapsed, 2),
@@ -107,6 +121,7 @@ def main() -> int:
     output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
     print(f"Saved: {output}")
+    backend.close()
     return 0
 
 

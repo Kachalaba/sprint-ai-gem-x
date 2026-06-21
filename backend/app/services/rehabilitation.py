@@ -16,7 +16,8 @@ from video_analysis.biomechanics_visualizer import BiomechanicsVisualizer
 from video_analysis.frame_extractor import extract_frames_from_video
 from video_analysis.gemx_engine.factory import get_gemx_pose_backend
 from video_analysis.gemx_engine.live import GemXLiveEngine, GemXTemporalWindowProcessor
-from video_analysis.gemx_engine.video import analyze_uploaded_video
+from video_analysis.gemx_engine.types import GemXFramePose, GemXLandmark
+from video_analysis.gemx_engine.video import UploadedGemXResult, analyze_uploaded_video
 from video_analysis.rehab_analyzer import RehabAnalyzer
 
 from .camera_level import CameraLevelEstimator
@@ -288,6 +289,8 @@ def analyze_rehabilitation_video(
     protocol: str,
     fps: float,
     on_progress: Optional[Callable[[int, str], None]] = None,
+    *,
+    gemx_video_provider: Optional[Callable[[Path, Path], UploadedGemXResult]] = None,
 ) -> Dict[str, Any]:
     """Run the existing rehabilitation pipeline for an uploaded video."""
 
@@ -297,7 +300,8 @@ def analyze_rehabilitation_video(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     progress(2, "Running NVIDIA GEM-X whole-body 3D analysis")
-    gemx_video = analyze_uploaded_video(video_path, output_dir / "gemx")
+    gemx_provider = gemx_video_provider or analyze_uploaded_video
+    gemx_video = gemx_provider(video_path, output_dir / "gemx")
     progress(8, "Extracting frames")
     frame_result = extract_frames_from_video(
         str(video_path),
@@ -322,8 +326,27 @@ def analyze_rehabilitation_video(
             continue
         if frame_size is None:
             frame_size = (frame.shape[1], frame.shape[0])
+        if gemx_video.keypoint_frames:
+            source_index = round(index * (len(gemx_video.keypoint_frames) - 1) / max(1, len(frames) - 1))
+            canonical = {
+                name: GemXLandmark(
+                    x=float(point[0]),
+                    y=float(point[1]),
+                    normalized_x=float(point[0]) / frame.shape[1],
+                    normalized_y=float(point[1]) / frame.shape[0],
+                    confidence=1.0,
+                )
+                for name, point in gemx_video.keypoint_frames[source_index].items()
+            }
+            pose = GemXFramePose(
+                canonical=canonical,
+                provider=str(gemx_video.engine.get("provider", "CoreMLExecutionProvider")),
+                detected=bool(canonical),
+            )
+        else:
+            pose = GemXFramePose(detected=False)
         with _POSE_PROCESSING_LOCK:
-            annotated, pose_data = visualizer.process_frame(frame, index)
+            annotated, pose_data = visualizer.process_frame(frame, index, pose=pose)
         annotated_frames.append(annotated)
         keypoint_frames.append(pose_data.get("keypoints", {}) if pose_data.get("has_pose") else {})
         if index % 10 == 0:

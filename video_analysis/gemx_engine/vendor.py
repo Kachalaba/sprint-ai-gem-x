@@ -9,9 +9,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Optional
+from typing import Callable, Optional, Protocol
 
 import numpy as np
+
+from .tracking import GemXOpticalFlowTracker
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,58 @@ class VendorVideoResult:
     pose_path: Optional[Path] = None
     in_camera_video: Optional[Path] = None
     global_video: Optional[Path] = None
+
+
+class _Detector(Protocol):
+    def detect(self, frame: np.ndarray): ...
+
+
+class _CoreMLSafeDetector:
+    """Keep CoreML fast, but survive its zero-detection dynamic-shape bug."""
+
+    def __init__(self, primary: _Detector, cpu_factory: Callable[[], _Detector]) -> None:
+        self._primary = primary
+        self._cpu_factory = cpu_factory
+        self._cpu: Optional[_Detector] = None
+
+    def detect(self, frame: np.ndarray):
+        detector = self._cpu or self._primary
+        try:
+            return detector.detect(frame)
+        except Exception as exc:
+            message = str(exc)
+            if self._cpu is not None or not (
+                "CoreML" in message and ("dynamic shape" in message or "zero elements" in message)
+            ):
+                raise
+            self._cpu = self._cpu_factory()
+            return self._cpu.detect(frame)
+
+
+def _existing_path(path: Path) -> Optional[Path]:
+    """Return an optional artifact only when the vendor actually created it."""
+
+    return path if path.exists() else None
+
+
+def _create_cpu_yolox_detector() -> _Detector:
+    """Build the pinned official detector with CPU-only ORT providers."""
+
+    import onnxruntime as ort
+    from gem.utils.yolox_detector import YOLOXDetector, _download_yolox_onnx
+
+    detector = YOLOXDetector.__new__(YOLOXDetector)
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    detector.sess = ort.InferenceSession(
+        _download_yolox_onnx(),
+        sess_options=options,
+        providers=["CPUExecutionProvider"],
+    )
+    detector.input_size = (640, 640)
+    detector.score_thr = 0.5
+    detector.nms_thr = 0.45
+    return detector
 
 
 def _load_demo_module(gemx_root: Path) -> ModuleType:
@@ -41,8 +95,8 @@ class OfficialGemXRuntime:
     """Lazily loaded official YOLOX + VitPose ONNX/CoreML runtime."""
 
     def __init__(self, gemx_root: Optional[Path] = None) -> None:
-        project_root = Path(__file__).resolve().parents[2]
-        self.gemx_root = (gemx_root or project_root / "vendor" / "GEM-X").resolve()
+        self.project_root = Path(__file__).resolve().parents[2]
+        self.gemx_root = (gemx_root or self.project_root / "vendor" / "GEM-X").resolve()
         if not (self.gemx_root / "gem").is_dir():
             raise RuntimeError("GEM-X submodule is missing; run git submodule update --init --recursive")
 
@@ -61,7 +115,11 @@ class OfficialGemXRuntime:
 
         from gem.utils.yolox_detector import YOLOXDetector
 
-        self._detector = YOLOXDetector(device="cpu")
+        self._detector = _CoreMLSafeDetector(
+            YOLOXDetector(device="cpu"),
+            _create_cpu_yolox_detector,
+        )
+        self._tracker = GemXOpticalFlowTracker(self._infer_full_frame)
         self.provider = self._active_provider()
         self.models_ready = True
         self.model_version = self._read_version()
@@ -88,6 +146,11 @@ class OfficialGemXRuntime:
 
     def infer_frame(self, frame: np.ndarray, track_id: Optional[int] = None) -> tuple[np.ndarray, int]:
         """Run the official detector and 77-point VitPose model on one BGR frame."""
+
+        return self._tracker.update(frame, track_id)
+
+    def _infer_full_frame(self, frame: np.ndarray, track_id: Optional[int] = None) -> tuple[np.ndarray, int]:
+        """Run one precise GEM-X correction without blocking later flow frames."""
 
         import torch
 
@@ -126,13 +189,13 @@ class OfficialGemXRuntime:
             python = Path(sys.executable)
         command = [
             str(python),
-            "scripts/demo/demo_soma_onnx.py",
+            str(self.project_root / "scripts" / "run-gemx-macos-3d.py"),
+            "--gemx-root",
+            str(self.gemx_root),
             "--video",
             str(video_path),
-            "--output_root",
+            "--output-root",
             str(output_dir),
-            "--static_cam",
-            "--no-imgfeat",
         ]
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(self.gemx_root), env.get("PYTHONPATH", "")]))
@@ -157,11 +220,12 @@ class OfficialGemXRuntime:
             width=width,
             height=height,
             output_dir=result_dir,
-            pose_path=result_dir / "hpe_results.pt",
-            in_camera_video=result_dir / f"{video_path.stem}_1_incam.mp4",
-            global_video=result_dir / f"{video_path.stem}_2_global.mp4",
+            pose_path=_existing_path(result_dir / "hpe_results.pt"),
+            in_camera_video=_existing_path(result_dir / f"{video_path.stem}_1_incam.mp4"),
+            global_video=_existing_path(result_dir / f"{video_path.stem}_2_global.mp4"),
         )
 
     def close(self) -> None:
+        self._tracker.close()
         self._detector = None
         self._vitpose = None

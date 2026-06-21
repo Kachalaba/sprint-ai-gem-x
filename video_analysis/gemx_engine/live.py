@@ -58,6 +58,7 @@ class GemXTemporalWindowProcessor:
         *,
         fps: float,
         work_root: Optional[Path] = None,
+        max_inference_frames: int = 3,
     ) -> None:
         self._backend = backend
         self._fps = max(1.0, float(fps))
@@ -65,11 +66,32 @@ class GemXTemporalWindowProcessor:
         self._root = Path(work_root or tempfile.mkdtemp(prefix="sprint-gemx-live-"))
         self._root.mkdir(parents=True, exist_ok=True)
         self._counter = 0
+        self._max_inference_frames = max(1, int(max_inference_frames))
         self._lock = threading.Lock()
+        self._active_calls = 0
+        self._closed = False
 
     def __call__(self, frames: Sequence[np.ndarray]) -> dict[str, Any]:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("GEM-X temporal processor is closed")
+            self._active_calls += 1
+        try:
+            return self._process(frames)
+        finally:
+            cleanup = False
+            with self._lock:
+                self._active_calls -= 1
+                cleanup = self._closed and self._active_calls == 0 and self._owns_root
+            if cleanup:
+                shutil.rmtree(self._root, ignore_errors=True)
+
+    def _process(self, frames: Sequence[np.ndarray]) -> dict[str, Any]:
         if not frames:
             raise ValueError("A temporal GEM-X window cannot be empty")
+        if len(frames) > self._max_inference_frames:
+            indices = np.linspace(0, len(frames) - 1, self._max_inference_frames, dtype=int)
+            frames = [frames[int(index)] for index in indices]
         height, width = frames[0].shape[:2]
         with self._lock:
             self._counter += 1
@@ -81,7 +103,7 @@ class GemXTemporalWindowProcessor:
 
         writer = cv2.VideoWriter(
             str(video_path),
-            cv2.VideoWriter_fourcc(*"mp4v"),
+            cv2.VideoWriter_fourcc(*"mp4v"),  # type: ignore[attr-defined]
             self._fps,
             (width, height),
         )
@@ -99,7 +121,10 @@ class GemXTemporalWindowProcessor:
         return asdict(analysis.motion)
 
     def close(self) -> None:
-        if self._owns_root:
+        with self._lock:
+            self._closed = True
+            cleanup = self._owns_root and self._active_calls == 0
+        if cleanup:
             shutil.rmtree(self._root, ignore_errors=True)
 
 

@@ -47,7 +47,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 export NEXT_PUBLIC_BACKEND_URL="${NEXT_PUBLIC_BACKEND_URL:-http://localhost:8000}"
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 &
+python -m uvicorn app.main:app --app-dir "$ROOT/backend" --host 127.0.0.1 --port 8000 &
 BACKEND_PID=$!
 
 (cd "$ROOT/frontend" && npm run dev) &

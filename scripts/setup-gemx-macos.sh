@@ -27,15 +27,17 @@ if [[ ! -x "$GEMX_PYTHON" ]]; then
 fi
 
 echo "[2/4] Installing SPRINT AI into the GEM-X environment"
-"$GEMX_PYTHON" -m pip install -r "$ROOT_DIR/backend/requirements.txt"
-"$GEMX_PYTHON" -m pip install -e "$ROOT_DIR"
+uv pip install --python "$GEMX_PYTHON" -r "$ROOT_DIR/backend/requirements.txt"
+uv pip install --python "$GEMX_PYTHON" -e "$ROOT_DIR"
 
 echo "[3/4] Downloading official GEM-X ONNX assets"
 (
   cd "$GEMX_DIR"
   "$GEMX_PYTHON" -c \
-    "from gem.utils.hf_utils import download_all_onnx; download_all_onnx()"
+    "from gem.utils.hf_utils import download_all_onnx, download_checkpoint, download_soma_data; download_all_onnx(); download_checkpoint(); download_soma_data()"
 )
+
+"$GEMX_PYTHON" "$ROOT_DIR/scripts/convert-gemx-fp16.py" "$GEMX_DIR"
 
 if [[ -e "$ROOT_DIR/.venv" && ! -L "$ROOT_DIR/.venv" ]]; then
   echo "Refusing to replace the existing non-symlink $ROOT_DIR/.venv" >&2

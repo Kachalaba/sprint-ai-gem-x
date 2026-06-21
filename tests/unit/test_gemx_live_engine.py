@@ -3,6 +3,7 @@ import time
 
 import numpy as np
 
+from video_analysis.gemx_engine import live as live_module
 from video_analysis.gemx_engine.backend import GemXVideoAnalysis
 from video_analysis.gemx_engine.live import GemXLiveEngine, GemXTemporalWindowProcessor
 from video_analysis.gemx_engine.types import GemX3DMotion, GemXFramePose
@@ -121,3 +122,86 @@ def test_temporal_window_processor_encodes_frames_for_full_gemx(tmp_path) -> Non
     assert calls[0][2] is True
     assert result["frame_count"] == 2
     assert result["output_dir"].startswith(str(tmp_path))
+
+
+def test_temporal_window_processor_evenly_bounds_live_3d_frames(tmp_path) -> None:
+    observed = []
+
+    class VideoBackend:
+        def process_video(self, video_path, output_dir):
+            import cv2
+
+            capture = cv2.VideoCapture(str(video_path))
+            values = []
+            while True:
+                ok, image = capture.read()
+                if not ok:
+                    break
+                values.append(int(image[0, 0, 0]))
+            capture.release()
+            observed.extend(values)
+            return GemXVideoAnalysis(
+                frames=(),
+                motion=GemX3DMotion(frame_count=len(values), output_dir=str(output_dir)),
+            )
+
+    processor = GemXTemporalWindowProcessor(
+        VideoBackend(),
+        fps=15.0,
+        work_root=tmp_path,
+        max_inference_frames=8,
+    )
+    result = processor([frame(index * 10) for index in range(20)])
+
+    assert result["frame_count"] == 8
+    assert len(observed) == 8
+    assert observed[0] < observed[-1]
+
+
+def test_temporal_window_processor_defaults_to_three_live_3d_samples(tmp_path) -> None:
+    class VideoBackend:
+        def process_video(self, video_path, output_dir):
+            import cv2
+
+            capture = cv2.VideoCapture(str(video_path))
+            count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+            capture.release()
+            return GemXVideoAnalysis(
+                frames=(),
+                motion=GemX3DMotion(frame_count=count, output_dir=str(output_dir)),
+            )
+
+    processor = GemXTemporalWindowProcessor(VideoBackend(), fps=15.0, work_root=tmp_path)
+
+    assert processor([frame(index) for index in range(30)])["frame_count"] == 3
+
+
+def test_temporal_processor_defers_cleanup_until_active_analysis_finishes(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "owned"
+    started = threading.Event()
+    release = threading.Event()
+
+    class VideoBackend:
+        def process_video(self, video_path, output_dir):
+            started.set()
+            assert video_path.exists()
+            assert release.wait(timeout=2.0)
+            assert video_path.exists()
+            return GemXVideoAnalysis(
+                frames=(),
+                motion=GemX3DMotion(frame_count=1, output_dir=str(output_dir)),
+            )
+
+    monkeypatch.setattr(live_module.tempfile, "mkdtemp", lambda **kwargs: str(root))
+    processor = GemXTemporalWindowProcessor(VideoBackend(), fps=15.0)
+    worker = threading.Thread(target=processor, args=([frame(1)],))
+    worker.start()
+    assert started.wait(timeout=2.0)
+
+    processor.close()
+    assert root.exists()
+    release.set()
+    worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert not root.exists()
